@@ -203,3 +203,41 @@ fn band_columns_classify_broken_ice_and_agree_across_regions() {
     }
     assert!(band > 0, "no band columns in any window");
 }
+
+fn cold_level(seed: u64, band: bool) -> Layout {
+    let mut l = level_layout(seed);
+    l.sea_ice_band = band;
+    l.climate.push(ClimateBias::Radial {
+        center: (0.0, 0.0),
+        r_inner: 1.0e6,
+        r_outer: 2.0e6,
+        d_temp: -0.4,
+        d_humid: 0.0,
+    });
+    l
+}
+
+#[test]
+fn band_switch_off_has_no_broken_ice_column() {
+    let h = Habitats::shipped();
+    let broken = h.id_of("broken_ice").unwrap().0;
+    let (mut band_cols, mut frozen_cols) = (0, 0);
+    for seed in 0..12u64 {
+        let on = cold_level(seed, true).habitat_map(-64, -64, 128, 128);
+        let off = cold_level(seed, false).habitat_map(-64, -64, 128, 128);
+        for i in 0..on.habitat.len() {
+            assert!(usize::from(off.habitat[i]) != broken, "seed {seed} col {i}");
+            if usize::from(on.habitat[i]) == broken {
+                band_cols += 1;
+            }
+            if on.derived.frozen[i] {
+                frozen_cols += 1;
+                assert_eq!(usize::from(on.habitat[i]), h.id_of("frozen").unwrap().0);
+            }
+        }
+    }
+    assert!(
+        band_cols > 0 && frozen_cols > 0,
+        "{band_cols} {frozen_cols}"
+    );
+}
