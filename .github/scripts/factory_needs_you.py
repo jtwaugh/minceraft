@@ -26,6 +26,8 @@ Waits on the maintainer:
 - an open `spec-question`, and a question the tick opened
   (`<!-- factory-question`);
 - an open `planned` ticket nobody has labelled `factory`;
+- a ticket whose implementer stopped to ask instead of opening a PR
+  (`stopped` in factory_stalled_tickets.py), unless it waits on an open issue;
 - the "Factory: stalled work" issue while it is open.
 A ticket shows its PR's reason. Drafts, `hold`, `local` and `superseded`
 items are left alone: the maintainer already chose to park them.
@@ -39,7 +41,9 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from factory_automerge import owned, why_not  # noqa: E402
 from factory_config import NEEDS_YOU_ALERT_HOURS  # noqa: E402
+from factory_ready import _waiting_on  # noqa: E402
 from factory_rerun import FAILED, is_ticket_pr, ticket_of  # noqa: E402
+from factory_stalled_tickets import state_of  # noqa: E402
 from factory_tick import REPORT_TITLE, Action  # noqa: E402
 
 LABEL = "needs-you"
@@ -118,6 +122,17 @@ def issue_reason(i):
     return None
 
 
+def stopped_reason(snap, i):
+    """Why a ticket whose implementer stopped to ask waits on the maintainer.
+    A ticket blocked on an open issue isn't flagged: that question is."""
+    if i.get("kind") != "ticket" or _waiting_on(i, {j["number"]: j for j in snap.issues})[0]:
+        return None
+    found = state_of(snap, i)
+    if found and found[0] == "stopped":
+        return "The implementer stopped and asked you: see its report on the ticket"
+    return None
+
+
 def waiting(snap):
     """{target: (reason, blocked count)} for everything waiting on the maintainer."""
     out = {}
@@ -135,7 +150,7 @@ def waiting(snap):
             continue
         if i["title"] == REPORT_TITLE and i["number"] != reports[0]:
             continue  # one report is enough
-        why = issue_reason(i)
+        why = issue_reason(i) or stopped_reason(snap, i)
         if why:
             out.setdefault(f"issue#{i['number']}", why)
     blocks = {}
