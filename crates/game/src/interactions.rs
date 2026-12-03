@@ -70,6 +70,8 @@ pub enum ActionKind {
     PutDown,
     /// Put the carried item in a chest (cooking-stations 7.2).
     Store,
+    /// Open a chest's slot view with empty hands (cooking-stations 7.2).
+    Open,
     Take,
     Cast,
     Reel,
@@ -223,6 +225,7 @@ fn parse_action(value: &str) -> Option<ActionKind> {
         "forage" => Some(ActionKind::Forage),
         "put_down" => Some(ActionKind::PutDown),
         "store" => Some(ActionKind::Store),
+        "open" => Some(ActionKind::Open),
         "take" => Some(ActionKind::Take),
         "cast" => Some(ActionKind::Cast),
         "reel" => Some(ActionKind::Reel),
@@ -490,6 +493,7 @@ fn run_action(
         | ActionKind::Pick
         | ActionKind::PutDown
         | ActionKind::Store
+        | ActionKind::Open
         | ActionKind::Take
         | ActionKind::Cast
         | ActionKind::Reel => {}
@@ -799,6 +803,12 @@ mod tests {
             rule(
                 Held::Empty,
                 Button::Interact,
+                Target::Block("chest".into()),
+                ActionKind::Open,
+            ),
+            rule(
+                Held::Empty,
+                Button::Interact,
                 Target::Station,
                 ActionKind::Take,
             ),
@@ -847,9 +857,20 @@ mod tests {
         }
         let c = ctx(item(), Button::Interact, "counter", Face::Top);
         assert_eq!(action(&c), Some(ActionKind::PutDown));
-        // Empty hands on a chest: the existing take rule (the chest view is decided elsewhere).
-        let c = ctx(HeldThing::Empty, Button::Interact, "chest", Face::Top);
+    }
+
+    #[test]
+    fn empty_hands_open_a_chest_and_still_take_from_a_counter() {
+        for face in [Face::Top, Face::Bottom, Face::North, Face::East] {
+            let c = ctx(HeldThing::Empty, Button::Interact, "chest", face);
+            assert_eq!(action(&c), Some(ActionKind::Open), "{face:?}");
+        }
+        let c = ctx(HeldThing::Empty, Button::Interact, "counter", Face::Top);
         assert_eq!(action(&c), Some(ActionKind::Take));
+        assert_eq!(
+            one_rule("empty", "interact", "block:chest", "open")[0].action,
+            ActionKind::Open
+        );
     }
 
     #[test]
