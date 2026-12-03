@@ -3,13 +3,17 @@
 //! section 2 and reconciliation note 6.
 //!
 //! Every species in `data/fish.toml` has exactly one body, and every raw item
-//! is in `data/items.toml`.
+//! is in `data/items.toml`. Squid (section 2.1) may also have a body; it is
+//! not a fish and the rod can't hook it.
 
 use crate::data_error::{DataError, DataErrorKind, DataFile};
 use crate::items::Items;
 use layout::Fish;
 
 const DEFAULT_FISH_BODIES: &str = include_str!("../../../data/fish_bodies.toml");
+
+/// Ids that may have a body without being a species in `data/fish.toml`.
+const NON_FISH: [&str; 1] = ["squid"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FishBody {
@@ -25,6 +29,10 @@ pub struct FishBody {
     pub raw_item: String,
     /// Half-hearts of damage that kill the fish.
     pub health: u32,
+    /// Blocks below the surface it swims at, `[min, max]`, if limited.
+    pub depth: Option<[f64; 2]>,
+    /// Whether the rod can hook it: true for fish, false for squid.
+    pub hookable: bool,
 }
 
 /// The bodies, in file order.
@@ -68,6 +76,7 @@ fn parse_body(n: usize, value: &toml::Value) -> Result<FishBody, DataError> {
         "school",
         "raw_item",
         "health",
+        "depth",
     ];
     if let Some(field) = table.keys().find(|k| !fields.contains(&k.as_str())) {
         return Err(bad(&format!("unknown field `{field}`")));
@@ -101,6 +110,24 @@ fn parse_body(n: usize, value: &toml::Value) -> Result<FishBody, DataError> {
         .and_then(|v| u32::try_from(v.as_integer()?).ok())
         .filter(|h| *h >= 1)
         .ok_or_else(|| bad("`health` must be a positive integer"))?;
+    let depth = match table.get("depth") {
+        None => None,
+        Some(v) => Some(
+            v.as_array()
+                .filter(|a| a.len() == 2)
+                .and_then(|a| {
+                    let n = |v: &toml::Value| {
+                        v.as_float()
+                            .or_else(|| v.as_integer().map(|i| i as f64))
+                            .filter(|d| d.is_finite() && *d >= 0.0)
+                    };
+                    let (lo, hi) = (n(&a[0])?, n(&a[1])?);
+                    (lo <= hi).then_some([lo, hi])
+                })
+                .ok_or_else(|| bad("`depth` must be [min, max] blocks, 0 <= min <= max"))?,
+        ),
+    };
+    let hookable = !NON_FISH.contains(&species.as_str());
     Ok(FishBody {
         species,
         box_size,
@@ -109,6 +136,8 @@ fn parse_body(n: usize, value: &toml::Value) -> Result<FishBody, DataError> {
         school,
         raw_item,
         health,
+        depth,
+        hookable,
     })
 }
 
@@ -122,6 +151,7 @@ impl FishBodies {
     }
 
     /// Parse bodies text; `species` is every fish id, all of which need a body.
+    /// A squid body is optional.
     pub fn parse(text: &str, species: &[&str], items: &Items) -> Result<FishBodies, DataError> {
         let root: toml::value::Table = toml::from_str(text)
             .map_err(|e: toml::de::Error| err(DataErrorKind::Parse(e.to_string())))?;
@@ -142,7 +172,7 @@ impl FishBodies {
                     name: b.species,
                 }));
             }
-            if !species.contains(&b.species.as_str()) {
+            if b.hookable && !species.contains(&b.species.as_str()) {
                 return Err(bad_entry(&b.species, "not a species in fish.toml"));
             }
             if !items.has_item(&b.raw_item) {
@@ -191,14 +221,51 @@ mod tests {
     fn shipped_file_covers_every_species() {
         let b = FishBodies::default_from_data().unwrap();
         let fish = Fish::shipped();
-        assert_eq!(b.bodies.len(), fish.species.len());
         for s in &fish.species {
             let body = b.get(&s.id).unwrap();
             assert_eq!(body.raw_item, format!("raw_{}", s.id));
             let sword = Items::default_items().damage(Some("sword"));
             assert_eq!(body.health, sword, "{}", s.id);
+            assert!(body.hookable, "{}", s.id);
         }
+        let squid = b.get("squid").unwrap();
+        assert_eq!(squid.raw_item, "raw_squid");
+        assert!(Items::default_items().has_item("raw_squid"));
+        assert_eq!(squid.health, Items::default_items().damage(Some("sword")));
+        assert!(!squid.hookable);
+        assert!(squid.depth.is_some());
+        assert_eq!(b.bodies.len(), fish.species.len() + 1);
+    }
+
+    #[test]
+    fn squid_body_is_optional() {
+        let b = parse(&both()).unwrap();
         assert!(b.get("squid").is_none());
+        let b = parse(&(both() + &body("squid", "depth = [2, 10]"))).unwrap();
+        let squid = b.get("squid").unwrap();
+        assert_eq!((squid.hookable, squid.depth), (false, Some([2.0, 10.0])));
+        assert!(b.get("tuna").unwrap().hookable);
+        assert_eq!(b.get("tuna").unwrap().depth, None);
+    }
+
+    #[test]
+    fn rejects_bad_depth() {
+        for depth in ["[5, 2]", "[-1, 4]", "[1]", "[1, 2, 3]", "3", "[\"a\", 2]"] {
+            let text = body("mackerel", &format!("depth = {depth}\n")) + &body("tuna", "");
+            assert_bad_entry(
+                parse(&text).unwrap_err(),
+                DataFile::FishBodies,
+                "mackerel",
+                "`depth`",
+            );
+        }
+        let text = both() + &body("squid", "depth = [8, 1]");
+        assert_bad_entry(
+            parse(&text).unwrap_err(),
+            DataFile::FishBodies,
+            "squid",
+            "`depth`",
+        );
     }
 
     #[test]
