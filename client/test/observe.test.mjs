@@ -75,6 +75,20 @@ test('after steps: slot, aim and console show up', () => {
   s.close();
 });
 
+test('the message line is a player path: in playerObservation, not in debugObservation', () => {
+  assert.equal(PATHS['hud.message'], 'player');
+  assert.equal(PATHS.events, 'debug');
+  const s = createSession(['walk', 'raft']);
+  try {
+    assert.equal(playerObservation(s).hud.message, '');
+    for (const line of ['click', 'lock', 'held tool:hoe', 'stand field', 'button down right', 'frame 50 x2', 'button up right', 'frame 50 x2']) {
+      assert.ok(s.exec(line).ok, line);
+    }
+    assert.equal(playerObservation(s).hud.message, 'Tilled soil');
+    assert.ok(!('hud.message' in debugObservation(s)));
+  } finally { s.close(); }
+});
+
 test('the work and render counters are diagnostic, and no other path moved class', () => {
   const diagnostic = ['regions.max_per_frame', 'chunks.max_per_tick', 'verts.max_per_frame', 'events.overbudget', 'render.faults'];
   assert.deepEqual(Object.keys(PATHS).filter((p) => PATHS[p] === 'diagnostic').sort(), diagnostic.sort());
