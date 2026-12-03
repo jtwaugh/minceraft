@@ -923,6 +923,10 @@ impl Walker {
         let before = self.movement_state();
         if let Some(slot) = input.tool_slot {
             self.state.select(slot);
+            // The selection still moves, but the tool stays stowed.
+            if self.state.hands.is_some() {
+                self.refuse("select", Reason::HandsFull);
+            }
         }
         let hands_were_empty = self.state.hands.is_none();
         let rod_in_hand = self.held() == HeldThing::Tool("fishing_rod".into());
@@ -2338,6 +2342,41 @@ mod tests {
             vec![("pickup".to_string(), Reason::HandsFull)]
         );
         assert!(w.items().get(id).is_some());
+    }
+
+    #[test]
+    fn belt_key_while_carrying_selects_and_is_refused_once() {
+        let mut w = settled();
+        w.state.hands = Some(seeds());
+        w.drain_events();
+        w.tick(&slot(2));
+        assert_eq!(w.player_state().selected, 2);
+        assert_eq!(
+            refusals(&mut w),
+            vec![("select".to_string(), Reason::HandsFull)]
+        );
+    }
+
+    #[test]
+    fn belt_key_with_empty_hands_is_not_refused() {
+        let mut w = settled();
+        w.drain_events();
+        w.tick(&slot(2));
+        assert_eq!(w.player_state().selected, 2);
+        assert_eq!(refusals(&mut w), vec![]);
+    }
+
+    #[test]
+    fn belt_key_refusal_replays_identically() {
+        let run = || {
+            let mut w = settled();
+            w.state.hands = Some(seeds());
+            w.drain_events();
+            w.tick(&slot(2));
+            w.tick(&slot(1));
+            (w.drain_events(), w.world_hash())
+        };
+        assert_eq!(run(), run());
     }
 
     fn facing_loose_sword() -> (Walker, crate::targeting::EntityId) {
