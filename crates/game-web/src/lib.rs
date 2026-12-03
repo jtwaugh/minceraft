@@ -961,9 +961,10 @@ impl Wind {
         Ok(Wind(game::wind_field::Wind::new(seed, cfg, &rough)))
     }
 
-    /// `[dx, dz]` in blocks per second; `ticks` is `tick + alpha`.
+    /// `[dx, dz]` in blocks per second at the surface height; `ticks` is
+    /// `tick + alpha`.
     pub fn at(&self, x: f64, z: f64, ticks: f64) -> Vec<f64> {
-        let (dx, dz) = self.0.at(x, z, ticks);
+        let (dx, dz) = self.0.at(x, self.0.surface_height(x, z), z, ticks);
         vec![dx, dz]
     }
 
