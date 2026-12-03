@@ -250,6 +250,8 @@ pub struct Walker {
     chests: Chests,
     /// The tick before which a full chest's refusal still shows.
     chest_refused_until: u64,
+    /// The raft-local cell of the chest whose slot view is open.
+    open_chest: Option<[i32; 3]>,
     /// The level's supplies, restocked into the chests at each gathering start.
     supplies: Vec<LevelSupply>,
     /// What the last restock could not fit.
@@ -332,6 +334,7 @@ impl Walker {
             stations: Stations::new(),
             chests: Chests::new(slot_count_from_data().expect("shipped chests.toml")),
             chest_refused_until: 0,
+            open_chest: None,
             // The v0 level lists staples `data/items.toml` does not define yet
             // (cooking-stations.md Phase A); until it does, stock what exists.
             supplies: shipped_supplies()
@@ -549,6 +552,34 @@ impl Walker {
     /// (`refused_ticks` in `data/chests.toml`), for the client's shake.
     pub fn chest_refused(&self) -> bool {
         self.sim_tick < self.chest_refused_until
+    }
+
+    /// The raft-local cell of the chest whose slot view is open, if any.
+    /// The sim keeps ticking while it is open.
+    pub fn open_chest(&self) -> Option<[i32; 3]> {
+        self.open_chest
+    }
+
+    /// The item name in each slot of the open chest, in slot order, `None`
+    /// for an empty slot; empty when no chest is open.
+    pub fn open_chest_slots(&self) -> Vec<Option<String>> {
+        let Some(cell) = self.open_chest else {
+            return Vec::new();
+        };
+        let n = slot_count_from_data().expect("shipped chests.toml");
+        let slots = self.chests.slots(cell);
+        (0..n)
+            .map(|i| {
+                slots
+                    .get(i)
+                    .and_then(|s| s.as_ref().map(|s| s.item.clone()))
+            })
+            .collect()
+    }
+
+    /// Close the open chest view.
+    pub fn close_chest(&mut self) {
+        self.open_chest = None;
     }
 
     /// Replace the level's supplies (the shipped v0 level's by default).
@@ -1608,6 +1639,7 @@ impl Walker {
                     }
                 }
             }
+            ActionKind::Open => self.open_chest = Some(cell),
             ActionKind::Take => {
                 if let Some(item) = self.stations.take(cell) {
                     self.events.push(GameEvent::ItemPickedUp {

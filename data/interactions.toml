@@ -86,6 +86,13 @@ target = "block:station"
 target_face = "top"
 action = "put_down"
 
+# Empty hands on a chest open its slot view (7.2, withdraw); above take.
+[[rule]]
+held = "empty"
+button = "interact"
+target = "block:chest"
+action = "open"
+
 [[rule]]
 held = "empty"
 button = "interact"
