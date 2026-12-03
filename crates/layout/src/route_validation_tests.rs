@@ -202,7 +202,8 @@ fn built_route_passes_both_coast_checks() {
 #[test]
 fn route_without_coast_term_fails_both_coast_checks() {
     let (route, mut l, lv) = route_with_coast(11);
-    l.density.retain(|d| !matches!(d, DensityTerm::Coast { .. }));
+    l.density
+        .retain(|d| !matches!(d, DensityTerm::Coast { .. }));
     let r = validate_route(&l, &lv, &route, &Thresholds::shipped());
     assert!(!check(&r, CHECK_COAST_PRESENT).passed, "{r:?}");
     assert!(!check(&r, CHECK_COAST_CLEAR).passed, "{r:?}");

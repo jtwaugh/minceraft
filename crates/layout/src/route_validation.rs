@@ -68,7 +68,12 @@ fn coast_gaps(layout: &Layout, route: &Route, near: f64, far: f64) -> usize {
             ((px + r * nx).round() as i32, (pz + r * nz).round() as i32)
         };
         // Rounding is monotone, so the corners bound every sampled column.
-        let corners = [at(seg[0], r0), at(seg[0], r1), at(seg[1], r0), at(seg[1], r1)];
+        let corners = [
+            at(seg[0], r0),
+            at(seg[0], r1),
+            at(seg[1], r0),
+            at(seg[1], r1),
+        ];
         let x0 = corners.iter().map(|c| c.0).min().unwrap();
         let z0 = corners.iter().map(|c| c.1).min().unwrap();
         let w = (corners.iter().map(|c| c.0).max().unwrap() - x0 + 1) as u32;
@@ -270,10 +275,7 @@ pub fn validate_route(
     });
     let coast = layout.density.iter().find_map(|d| match d {
         DensityTerm::Coast {
-            near,
-            ramp,
-            width,
-            ..
+            near, ramp, width, ..
         } => Some((near.0, near.1 + ramp.1 + width)),
         _ => None,
     });
