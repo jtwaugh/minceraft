@@ -24,19 +24,75 @@
 //!   when any block from `SEA_LEVEL` up to (not including)
 //!   `SEA_LEVEL + clear_above` is neither air nor water. With no `Channel`
 //!   term in the layout the check fails.
+//! - `coast_present` reads "continuous" (villages-and-villagers reconciliation
+//!   note 16) as: every `COAST_STEP` blocks along each route segment, ends
+//!   included, the right-hand normal has at least one land column (as in
+//!   `is_land`) between `near.0` and `near.1 + ramp.1 + width` of the first
+//!   `DensityTerm::Coast`, on undecorated terrain. `measured` is the number
+//!   of samples without one. With no `Coast` term the check fails.
+//! - `coast_clear` counts channel cells (as for `channel_clear`) where any
+//!   `Coast` term has a nonzero weight. With no `Coast` term it fails.
 
 use std::collections::BTreeSet;
 
 use terrain::{Block, HEIGHT, SEA_LEVEL};
 
-use crate::validation::{CheckResult, ValidationReport};
+use crate::validation::{is_land, CheckResult, ValidationReport};
 use crate::{
-    erode, find_path, nearest_on_segment, validate_decorated, validate_level, window, DensityTerm,
-    Layout, Level, NavMap, Route, Thresholds,
+    erode, find_path, nearest_on_segment, validate_decorated, validate_level, window, CoastEval,
+    DensityTerm, Layout, Level, NavMap, Route, Thresholds,
 };
 
 pub const CHECK_ANCHORAGE_REACHABLE: &str = "anchorage_reachable";
 pub const CHECK_CHANNEL_CLEAR: &str = "channel_clear";
+pub const CHECK_COAST_PRESENT: &str = "coast_present";
+pub const CHECK_COAST_CLEAR: &str = "coast_clear";
+
+/// Distance between coast samples along a route segment, in blocks.
+const COAST_STEP: f64 = 16.0;
+
+/// Route samples (every `COAST_STEP` along each segment, ends included)
+/// with no land column on the right-hand normal between `near` and `far`.
+fn coast_gaps(layout: &Layout, route: &Route, near: f64, far: f64) -> usize {
+    let (r0, r1) = (near.ceil() as i32, far.floor() as i32);
+    let mut gaps = 0;
+    for seg in route.points.windows(2) {
+        let ([ax, az], [bx, bz]) = (seg[0], seg[1]);
+        let len = (bx - ax).hypot(bz - az);
+        if len == 0.0 {
+            continue;
+        }
+        let (nx, nz) = (-(bz - az) / len, (bx - ax) / len);
+        let at = |[px, pz]: [f64; 2], r: i32| {
+            let r = r as f64;
+            ((px + r * nx).round() as i32, (pz + r * nz).round() as i32)
+        };
+        // Rounding is monotone, so the corners bound every sampled column.
+        let corners = [
+            at(seg[0], r0),
+            at(seg[0], r1),
+            at(seg[1], r0),
+            at(seg[1], r1),
+        ];
+        let x0 = corners.iter().map(|c| c.0).min().unwrap();
+        let z0 = corners.iter().map(|c| c.1).min().unwrap();
+        let w = (corners.iter().map(|c| c.0).max().unwrap() - x0 + 1) as u32;
+        let d = (corners.iter().map(|c| c.1).max().unwrap() - z0 + 1) as u32;
+        let region = layout.generate_region(x0, z0, w, d, false);
+        let n = (len / COAST_STEP).ceil() as usize;
+        gaps += (0..=n)
+            .filter(|&i| {
+                let t = i as f64 / n as f64;
+                let p = [ax + (bx - ax) * t, az + (bz - az) * t];
+                !(r0..=r1).any(|r| {
+                    let (x, z) = at(p, r);
+                    is_land(&region, (x - x0) as u32, (z - z0) as u32)
+                })
+            })
+            .count();
+    }
+    gaps
+}
 
 /// Window `(x0, z0, w, d)` for one anchorage pair: the box of the two
 /// anchorages and the segment's two route points, grown by `margin`.
@@ -160,7 +216,9 @@ pub fn validate_route(
         ..layout.clone()
     };
     let margin = t.window_margin + t.raft_half_width as i32 + half_width.ceil() as i32;
+    let coasts: Vec<CoastEval> = layout.density.iter().filter_map(CoastEval::new).collect();
     let mut blocked = BTreeSet::new();
+    let mut coast_cols = BTreeSet::new();
     let pairs = levels.len().min(route.points.len()).saturating_sub(1);
     for i in 0..pairs {
         let (from, to) = (&levels[i], &levels[i + 1]);
@@ -186,6 +244,9 @@ pub fn validate_route(
                 if nearest_on_segment((x as f64, z as f64), a, b).0 > half_width * half_width {
                     continue;
                 }
+                if coasts.iter().any(|c| c.weight(x, z) > 0.0) {
+                    coast_cols.insert((x, z));
+                }
                 let start = region.index(lx, 0, lz);
                 let col = &region.blocks[start..start + HEIGHT];
                 if col[lo..hi]
@@ -205,6 +266,29 @@ pub fn validate_route(
              and a Channel term in the layout"
         ),
         passed: channel.is_some() && blocked.is_empty(),
+    });
+    checks.push(CheckResult {
+        name: CHECK_COAST_CLEAR,
+        measured: coast_cols.len() as f64,
+        required: "== 0 channel columns with a coast weight, and a Coast term in the layout".into(),
+        passed: !coasts.is_empty() && coast_cols.is_empty(),
+    });
+    let coast = layout.density.iter().find_map(|d| match d {
+        DensityTerm::Coast {
+            near, ramp, width, ..
+        } => Some((near.0, near.1 + ramp.1 + width)),
+        _ => None,
+    });
+    let (near, far) = coast.unwrap_or((0.0, 0.0));
+    let gaps = coast.map_or(0, |_| coast_gaps(&bare, route, near, far));
+    checks.push(CheckResult {
+        name: CHECK_COAST_PRESENT,
+        measured: gaps as f64,
+        required: format!(
+            "== 0 samples every {COAST_STEP} blocks along the route with no land column \
+             {near}..={far} blocks to the right, and a Coast term in the layout"
+        ),
+        passed: coast.is_some() && gaps == 0,
     });
     ValidationReport { checks }
 }

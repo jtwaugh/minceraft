@@ -337,6 +337,7 @@ pub use route::{build_route, build_route_with, Route, RouteParams};
 mod route_validation;
 pub use route_validation::{
     anchorage_paths, validate_route, CHECK_ANCHORAGE_REACHABLE, CHECK_CHANNEL_CLEAR,
+    CHECK_COAST_CLEAR, CHECK_COAST_PRESENT,
 };
 mod route_biome;
 pub use route_biome::{
