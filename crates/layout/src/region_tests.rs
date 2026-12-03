@@ -159,3 +159,33 @@ fn overlapping_regions_agree() {
         }
     }
 }
+
+#[test]
+fn band_switch_off_matches_hard_ice_edge() {
+    let cold = ClimateBias::Radial {
+        center: (0.0, 0.0),
+        r_inner: 1.0e6,
+        r_outer: 2.0e6,
+        d_temp: -0.4,
+        d_humid: 0.0,
+    };
+    let mut differs = 0;
+    for seed in 0..12u64 {
+        let mut l = Layout::new(seed);
+        assert!(l.sea_ice_band);
+        l.climate.push(cold.clone());
+        let on = l.generate_region(-64, -64, 128, 128, false);
+        l.sea_ice_band = false;
+        let off = l.generate_region(-64, -64, 128, 128, false);
+        let temp = [&TemperatureTerms(&l.climate) as &dyn terrain::TemperatureBias];
+        let b = terrain::Biases {
+            temperature: &temp,
+            hard_ice_edge: true,
+            ..terrain::Biases::default()
+        };
+        let want = terrain::generate_region_with_biases(seed, -64, -64, 128, 128, &b, false);
+        assert_eq!(off.blocks, want.blocks, "seed {seed}");
+        differs += (on.blocks != off.blocks) as u32;
+    }
+    assert!(differs > 0, "no window contained band columns");
+}

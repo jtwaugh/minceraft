@@ -15,7 +15,7 @@ use terrain::{
 const BOUNDS_PAD: f64 = 256.0;
 
 /// Everything that steers a world: the seed plus bias terms and exclusions.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
     pub seed: u64,
     pub density: Vec<DensityTerm>,
@@ -24,6 +24,23 @@ pub struct Layout {
     pub structures: Vec<StructurePlacement>,
     /// Zones the sea flora pass leaves empty (each level's spawn water).
     pub flora_free: Vec<Exclusion>,
+    /// Sea-ice floe band (design: sea-ice-floes, Phase B). Off gives the hard
+    /// ice edge at T = 0.5 and no `broken_ice` habitat.
+    pub sea_ice_band: bool,
+}
+
+impl Default for Layout {
+    fn default() -> Layout {
+        Layout {
+            seed: 0,
+            density: Vec::new(),
+            climate: Vec::new(),
+            exclusions: Vec::new(),
+            structures: Vec::new(),
+            flora_free: Vec::new(),
+            sea_ice_band: true,
+        }
+    }
 }
 
 /// A structure template placed in the world (design: world-layout 4.2).
@@ -308,6 +325,7 @@ impl Layout {
                 Some(&exclusions as &dyn ProtectedMask)
             },
             open_water: if clamp.is_empty() { None } else { Some(&open) },
+            hard_ice_edge: !self.sea_ice_band,
             ..Biases::default()
         };
         f(&biases)
