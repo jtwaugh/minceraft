@@ -961,11 +961,16 @@ impl Wind {
         Ok(Wind(game::wind_field::Wind::new(seed, cfg, &rough)))
     }
 
-    /// `[dx, dz]` in blocks per second at the surface height; `ticks` is
+    /// `[dx, dz]` in blocks per second at `(x, y, z)`; `ticks` is
     /// `tick + alpha`.
-    pub fn at(&self, x: f64, z: f64, ticks: f64) -> Vec<f64> {
-        let (dx, dz) = self.0.at(x, self.0.surface_height(x, z), z, ticks);
+    pub fn at(&self, x: f64, y: f64, z: f64, ticks: f64) -> Vec<f64> {
+        let (dx, dz) = self.0.at(x, y, z, ticks);
         vec![dx, dz]
+    }
+
+    /// Height to pass to `at` for a caller with none.
+    pub fn surface_height(&self, x: f64, z: f64) -> f64 {
+        self.0.surface_height(x, z)
     }
 
     /// Surface roughness `R` in `[0, 1]` at `(x, z)`.
@@ -1094,6 +1099,22 @@ mod tests {
                 assert!((0.0..=1.0).contains(&r));
                 assert_eq!(r, reference.roughness_at(x, z));
                 assert_eq!(w.ground_multiplier(x, z), reference.ground_multiplier(x, z));
+            }
+        }
+    }
+
+    #[test]
+    fn wind_at_matches_the_game_crate_at_any_height() {
+        let cfg = game::wind_config::WindConfig::default_from_data().unwrap();
+        let rough = game::wind_roughness_config::RoughnessConfig::default_from_data().unwrap();
+        let reference = game::wind_field::Wind::new(7, cfg, &rough);
+        let w = Wind::new(7).unwrap_or_else(|_| panic!());
+        for &(x, z) in &[(0.3, 0.7), (-80.1, 33.3), (1000.9, 250.4)] {
+            let surface = w.surface_height(x, z);
+            assert_eq!(surface, reference.surface_height(x, z));
+            for y in [surface, surface + 20.0, 120.0] {
+                let (dx, dz) = reference.at(x, y, z, 100.25);
+                assert_eq!(w.at(x, y, z, 100.25), vec![dx, dz]);
             }
         }
     }

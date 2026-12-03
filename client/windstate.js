@@ -15,7 +15,8 @@ export function createWindState(wind, Wind, swaySpeed) {
   let phase = 0;
   return {
     /**
-     * Advance one frame at world (x, z), sim `tick + alpha`, `dt` seconds.
+     * Advance one frame at world (x, y, z), `y` the eye height, sim
+     * `tick + alpha`, `dt` seconds.
      * Returns { dir: [x, z] unit (zero when calm), vec: [x, z] blocks per
      * second, strength 0..1, phase
      * radians in [0, 2pi), sway amplitude scale 0..1 }. Under
@@ -23,8 +24,8 @@ export function createWindState(wind, Wind, swaySpeed) {
      * `pin` (optional `[dx, dz]`, empty or absent when unpinned) replaces the
      * `wind.at` result.
      */
-    frame(x, z, tick, alpha, dt, reducedMotion, pin) {
-      const [wx, wz] = pin && pin.length === 2 ? pin : wind.at(x, z, tick + alpha);
+    frame(x, y, z, tick, alpha, dt, reducedMotion, pin) {
+      const [wx, wz] = pin && pin.length === 2 ? pin : wind.at(x, y, z, tick + alpha);
       const strength = wind.strength(wx, wz);
       const dir = [...Wind.direction(wx, wz)];
       if (reducedMotion) {

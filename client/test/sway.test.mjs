@@ -88,7 +88,7 @@ test('sway shader: every program gets the wind uniforms each frame; reduced moti
   assert.match(bind, /uniform1f\(prog\.u\('swayPhase'\), wind\.phase\)/);
   assert.match(bind, /uniform2fv\(prog\.u\('windDir'\), wind\.dir\)/);
   assert.match(bind, /uniform1f\(prog\.u\('windStrength'\), wind\.strength\)/);
-  assert.match(scene, /const wind = windState\.frame\(eye\[0\], eye\[2\]/); // one query per frame, at the eye
+  assert.match(scene, /const wind = windState\.frame\(eye\[0\], eye\[1\], eye\[2\]/); // one query per frame, at the eye
   assert.match(scene, /if \(reducedMotion\.matches\) wind\.dir = \[0, 0\];/);
   assert.match(scene, /bind\(solidProg, 1\); drawParts\(solidProg, meshes\.opaque\);/);
   // zero dir and phase: no motion at any weight
