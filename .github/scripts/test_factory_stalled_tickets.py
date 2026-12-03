@@ -1,4 +1,5 @@
 """Tests for the stalled-tickets pass. python3 -I test_factory_stalled_tickets.py (no network)."""
+import json
 import os
 import sys
 import unittest
@@ -24,6 +25,11 @@ def ticket(starts=(60,), labels=("factory", "planned")):
             "kind": "ticket", "body": "", "depends_on": [],
             "comments": [{"user": "github-actions[bot]", "body": f"{MARKER} start",
                           "created_at": at(m)} for m in starts]}
+
+
+def result(n, value, minutes_ago):
+    body = f"<!-- factory-result role=implementer issue={n} -->\n```json\n{json.dumps(value, indent=2)}\n```"
+    return {"user": "github-actions[bot]", "body": body, "created_at": at(minutes_ago)}
 
 
 def snap(t, runs=(), stray=None, prs=()):
@@ -62,6 +68,22 @@ class Test(unittest.TestCase):
         self.assertEqual(run(snap(ticket(), runs=busy)), [])
         self.assertEqual(run(snap(ticket(starts=[3]))), [])  # dispatched 3 min ago
         self.assertEqual([a.kind for a in run(snap(ticket(starts=[30])))], ["start_ticket"])  # never ran
+
+    def test_stopped_to_ask_gets_no_pr_until_started_again(self):
+        stray = {777: ["claude/issue-777-20261022-0240"]}
+        t = ticket(starts=[90])
+        t["comments"].append(result(777, {"needs_maintainer": {"kind": "decision"}}, 60))
+        self.assertEqual(state_of(snap(t, stray=stray), t, NOW), ("stopped", "decision"))
+        self.assertEqual(run(snap(t, stray=stray)), [])
+        t["comments"].append({"user": "github-actions[bot]", "body": f"{MARKER} start",
+                              "created_at": at(30)})  # e.g. its Blocked by question closed
+        self.assertEqual([a.kind for a in run(snap(t, stray=stray))], ["open_pr"])
+
+    def test_done_result_still_gets_its_pr(self):
+        t = ticket(starts=[60])
+        t["comments"].append(result(777, {"pr": 900, "follow_ups": []}, 30))
+        s = snap(t, stray={777: ["claude/issue-777-20261022-0240"]})
+        self.assertEqual([a.kind for a in run(s)], ["open_pr"])
 
     def test_left_alone(self):
         self.assertIsNone(state_of(snap(ticket(starts=[])), ticket(starts=[]), NOW))  # never started
