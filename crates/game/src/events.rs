@@ -109,7 +109,7 @@ pub enum GameEvent {
     /// The reel window closed unpressed and the fish swam off.
     FishEscaped { player: String, species: String },
     /// An action the player tried was refused. `action` is `"swing"`,
-    /// `"till"`, `"plant"`, `"pick"`, `"forage"` or `"pickup"`.
+    /// `"till"`, `"plant"`, `"pick"`, `"forage"`, `"pickup"` or `"select"`.
     ActionRefused { action: String, reason: Reason },
 }
 
