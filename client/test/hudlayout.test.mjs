@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { hudLayout, BOTTOM_MARGIN, SLOT_GAP, HEART_GAP, HEARTS_BELT_GAP, TOP_MARGIN, TIMER_PAD_X, TIMER_PAD_Y, LABEL_GAP, HANDS_GAP } from '../hudlayout.js';
 import { hudModel } from '../hud.js';
 import { readFileSync } from 'node:fs';
-import { layoutChecks } from '../hudcheck.js';
+import { layoutChecks, MAX_BELT_OFFCENTRE } from '../hudcheck.js';
 import { BELT_PAD, BELT_MAX_WIDTH_FRACTION } from '../uipx.js';
 
 const grid = (w, h) => Array(h).fill('a'.repeat(w));
@@ -39,8 +39,15 @@ for (const [w, h, name] of sweep) {
     assert.deepEqual(rects.crosshair, { x: Math.floor((w - 7 * scale) / 2), y: Math.floor((h - 7 * scale) / 2), w: 7 * scale, h: 7 * scale });
     const bp = rects.beltPanel;
     const hp = rects.handsPanel;
-    assert.equal(bp.x, Math.floor((w - Math.max(hp.x + hp.w - bp.x, rects.hearts.w)) / 2));
-    assert.equal(rects.hearts.x, bp.x);
+    const rowEnd = hp.x + hp.w;
+    if (Math.floor((w - bp.w) / 2) + (rowEnd - bp.x) <= w) {
+      assert.equal(bp.x, Math.floor((w - bp.w) / 2));
+      if (w >= 390) assert.ok(Math.abs(bp.x + bp.w / 2 - w / 2) <= 1);
+    } else {
+      assert.equal(bp.x, Math.floor((w - Math.max(rowEnd - bp.x, rects.hearts.w)) / 2));
+    }
+    if (bp.x + rects.hearts.w <= w) assert.equal(rects.hearts.x, bp.x);
+    else assert.equal(rects.hearts.x, Math.max(0, w - rects.hearts.w));
     assert.equal(bp.y + bp.h, h - BOTTOM_MARGIN);
     assert.equal(rects.hearts.y + rects.hearts.h + HEARTS_BELT_GAP * scale, bp.y);
     // The strip encloses the slot row by BELT_PAD texels.
@@ -94,6 +101,16 @@ test('slot icons are centred in their slots on whole texels, null when empty or 
     // Without a hoe texture its slot shows the frame only.
     assert.equal(hudLayout(model, set, { w, h }).rects.slotIcons[2], null);
   }
+});
+
+test('the hands strip falls back to a centred column when it would run off the viewport', () => {
+  const view = { w: 80, h: 45 };
+  const { rects } = hudLayout(model, set, view);
+  const hp = rects.handsPanel, bp = rects.beltPanel;
+  assert.ok(Math.floor((view.w - bp.w) / 2) + (hp.x + hp.w - bp.x) > view.w, 'centring the belt would overflow');
+  assert.equal(bp.x, Math.floor((view.w - Math.max(hp.x + hp.w - bp.x, rects.hearts.w)) / 2));
+  assert.ok(hp.x >= 0 && hp.x + hp.w <= view.w, "hands strip inside the viewport");
+  assert.ok(rects.hearts.x >= 0);
 });
 
 test('minimum viewport has hud scale 1', () => {
@@ -188,3 +205,60 @@ test('the real tileset with an item in hands has no layout problems across the s
     }
   }
 });
+
+const withHoe = { ...set, batches: { ui: { textures: { ...set.batches.ui.textures, hoe: grid(6, 8) } } } };
+
+test('the ready tool fills the hands frame when the hands are empty, without a label', () => {
+  const { rects } = hudLayout({ ...withTimer(7), ready: 'hoe' }, withHoe, { w: 1366, h: 768 });
+  const hs = rects.handsSlot, ic = hs.icon;
+  assert.equal(ic.w % (ic.h / 8), 0);
+  const k = ic.h / 8;
+  assert.deepEqual(ic, { x: hs.x + Math.floor((10 - 6) / 2) * k, y: hs.y + k, w: 6 * k, h: 8 * k });
+  assert.deepEqual([rects.hands.w, rects.hands.h, rects.hands.label], [0, 0, null]);
+});
+
+test('a carried item wins over the ready tool', () => {
+  const held = hudLayout(withTimer(7, 'sword'), set, { w: 1366, h: 768 }).rects.handsSlot.icon;
+  const both = hudLayout({ ...withTimer(7, 'sword'), ready: 'hoe' }, withHoe, { w: 1366, h: 768 }).rects.handsSlot.icon;
+  assert.deepEqual(both, held);
+  assert.equal(held.w, held.h);
+});
+
+test('the belt panel is centred within 1px at 1366x768 and 390x844 and the hearts stay on screen', () => {
+  for (const [w, h] of [[1366, 768], [390, 844]]) {
+    const { rects } = hudLayout(model, set, { w, h });
+    const bp = rects.beltPanel;
+    assert.ok(Math.abs(bp.x + bp.w / 2 - w / 2) <= 1, `${w}x${h}`);
+    assert.ok(rects.hearts.x >= 0 && rects.hearts.x + rects.hearts.w <= w, `${w}x${h}`);
+    assert.deepEqual(layoutChecks(hudLayout(model, set, { w, h }), { w, h }), []);
+  }
+  const wide = hudLayout(model, set, { w: 1366, h: 768 }).rects;
+  assert.equal(wide.hearts.x, wide.beltPanel.x);
+});
+
+test('the belt panel centre is within MAX_BELT_OFFCENTRE at 1366x768 and 390x844', () => {
+  for (const [w, h] of [[1366, 768], [390, 844]]) {
+    const p = hudLayout(model, set, { w, h }).rects.beltPanel;
+    assert.ok(Math.abs(p.x + p.w / 2 - w / 2) <= MAX_BELT_OFFCENTRE, `${w}x${h}`);
+  }
+});
+
+const withMessage = (text, hands = null) => hudModel({ belt: { ...belt, hands }, health: 19, maxHealth: 20, message: { text, alpha: 1 } });
+
+for (const [w, h, name] of [...sweep, [320, 568, 'narrow phone']]) {
+  test(`message line at ${w}x${h} (${name})`, () => {
+    const empty = hudLayout(withMessage(''), set, { w, h }).rects.message;
+    assert.deepEqual([empty.w, empty.h, empty.glyphs.length], [0, 0, 0]);
+    for (const hands of [null, 'sword']) {
+      const layout = hudLayout(withMessage('sword', hands), set, { w, h });
+      const { rects } = layout, m = rects.message, k = m.scale;
+      assert.deepEqual([m.w, m.h], [5 * 5 * k, 7 * k]);
+      assert.equal(m.glyphs.length, 5);
+      assert.ok(m.x >= 0 && m.x + m.w <= w && (h < 300 || m.y >= 0), 'inside the viewport');
+      assert.ok(m.y + m.h <= rects.hearts.y, 'above the hearts');
+      if (hands) assert.ok(m.y + m.h <= rects.hands.y, 'above the hands label');
+      assert.ok(k === 1 || m.y >= rects.crosshair.y + rects.crosshair.h + 8, 'clear of the crosshair zone');
+      if (w >= 320 && h >= 480) assert.deepEqual(layoutChecks(layout, { w, h }), [], `${hands} at ${w}x${h}`);
+    }
+  });
+}

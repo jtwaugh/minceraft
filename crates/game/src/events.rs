@@ -35,6 +35,15 @@ pub enum GameEvent {
         kind: String,
         attacker: String,
     },
+    /// A fish was taken out of the water. `species` is its `data/fish.toml`
+    /// key, `item` the raw item now in the hands, `method` is `"sword"`
+    /// (a punch counts as the sword) or `"rod"`.
+    FishCaught {
+        player: String,
+        species: String,
+        item: String,
+        method: String,
+    },
     /// A loose item was created by an action. `source` is `"player"`
     /// (Drop), `"animal"`, `"forage"`, `"till"`, `"harvest"` or `"death"`.
     ItemDropped {
@@ -45,6 +54,19 @@ pub enum GameEvent {
     /// The player moved a loose item into their hands. `player` is
     /// `"player"` (there is one player).
     ItemPickedUp { item: String, player: String },
+    /// The carried item went onto a station. `target` is the station's block
+    /// name.
+    ItemPutDown { item: String, target: String },
+    /// The carried item went into a chest. `chest` is its raft-local cell and
+    /// `slot` the slot index it took.
+    ItemStored {
+        item: String,
+        chest: [i32; 3],
+        slot: usize,
+    },
+    /// A gathering start put `items` (one name per item added) into the
+    /// chest at raft-local cell `chest`.
+    ChestRestocked { chest: [i32; 3], items: Vec<String> },
     /// The hoe tilled the block at `position`. `from` and `to` are block
     /// names before and after.
     BlockTilled {
@@ -77,4 +99,58 @@ pub enum GameEvent {
     /// A dead player came back at `position` (the start spawn) with full
     /// health.
     PlayerRespawned { position: [f64; 3] },
+    /// A bobber was cast from `position` (the eye).
+    LineCast { player: String, position: [f64; 3] },
+    /// The line came in; `caught` is whether a fish was on it.
+    LineReeled { player: String, caught: bool },
+    /// A fish bit: it reached the bobber and the reel window opened.
+    /// `species` is its `data/fish.toml` key.
+    FishBite { player: String, species: String },
+    /// The reel window closed unpressed and the fish swam off.
+    FishEscaped { player: String, species: String },
+    /// An action the player tried was refused. `action` is `"swing"`,
+    /// `"till"`, `"plant"`, `"pick"`, `"forage"` or `"pickup"`.
+    ActionRefused { action: String, reason: Reason },
+}
+
+/// Why an action was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    TooFar,
+    HandsFull,
+    ToolsStowed,
+    NothingHere,
+    ChestFull,
+}
+
+impl Reason {
+    /// The snake_case name used in event strings.
+    pub fn name(self) -> &'static str {
+        match self {
+            Reason::TooFar => "too_far",
+            Reason::HandsFull => "hands_full",
+            Reason::ToolsStowed => "tools_stowed",
+            Reason::NothingHere => "nothing_here",
+            Reason::ChestFull => "chest_full",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reason_names() {
+        let all = [
+            (Reason::TooFar, "too_far"),
+            (Reason::HandsFull, "hands_full"),
+            (Reason::ToolsStowed, "tools_stowed"),
+            (Reason::NothingHere, "nothing_here"),
+            (Reason::ChestFull, "chest_full"),
+        ];
+        for (r, n) in all {
+            assert_eq!(r.name(), n);
+        }
+    }
 }

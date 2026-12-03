@@ -10,11 +10,18 @@
 //   ?blend=R     biome colour blend radius, 0 to 7 (default: the legend's)
 //   ?plants=D    plant draw distance in blocks (default 48)
 //   ?debug=1     debug mode on (also on whenever ?scene= is set); see debug.js
+//   ?pixel=1     fixed render for exact checks: fog, biome tints and daylight off, fixed sky and sun,
+//                canvas at a fixed size with preserveDrawingBuffer so pixels can be read (pixelmode.js);
+//                add &pose=x,y,z,yaw,pitch (eye in blocks, angles in radians) and &view=WxH
 //   ?log=N      console.log the frame-time summary every N frames, for headless runs
 //
 // window.frameStats() returns { frames, p50, p99, max, hitches, records } at any time:
 // max is the slowest frame in the window, hitches the frames over HITCH_MS, records
 // the work done in the last hitch frames ({ ms, meshed, remeshed, verts, ticks, chunks }).
+//
+// window.perfSpans() returns { tick, mesh, upload }, each { count, total, max } in ms
+// since the last call (then resets). The spans are performance.mark/measure pairs
+// (perfspans.js); mesh includes the uploads made inside it.
 
 import initTerrain, * as terrain from '../viewer/pkg/terrain_web.js';
 import initGame, * as game from './pkg/game_web.js';
@@ -22,33 +29,46 @@ import { VERTEX_BYTES, AO_SHADE, POS_SCALE, UV_SCALE, SHADE_SCALE, B, legendCont
 import { meshBlocksWasm } from '../viewer/meshwasm.js';
 import { attachInput } from './input.js';
 import { createModelDrawer } from './modelgl.js';
-import { animalBoxes, animalPose } from './models.js';
+import { animalBoxes, animalPose, CLEAR_EDGES } from './models.js';
+import { bobberBoxes, lineBoxes, bobberDraw } from './bobbermodel.js';
+import { fishPart, fishDraw, createTailTracker } from './fishmodels.js';
 import { raftBoxes, raftMatrix } from './raftmodel.js';
-import { itemBoxes, itemDraws } from './itemmodel.js';
+import { itemBoxes, itemDraws, itemPose, readStations, stationDraws } from './itemmodel.js';
 import { heldBoxes, heldDraw } from './helditem.js';
 import { SCENE_TEXTURES } from './scenetextures.js';
-import { loadTiles, NAMES as LAYER_NAMES, ANIM_FIRST, ANIM_END } from './tiles.js';
+import { loadTiles, frontLayers, NAMES as LAYER_NAMES, ANIM_FIRST, ANIM_END } from './tiles.js';
 import { VARIANTS } from '../viewer/tilelist.js';
 import { waterFrame } from './waterframe.js';
 import { PLANT_FADE_RANGE } from './plantfade.js';
-import { SWAY_AMPLITUDE, SWAY_WAVE, TRUNK_SWAY_AMPLITUDE, swayPhase } from './sway.js';
+import { SWAY_FLOOR, SWAY_AMPLITUDE, SWAY_SPEED, SWAY_WAVE, TRUNK_SWAY_AMPLITUDE } from './sway.js';
+import { createWindState } from './windstate.js';
+import { formatWind } from './windreadout.js';
 import { mountHud } from './hud.js';
 import { mountInventory } from './inventoryui.js';
 import { mountDeath } from './deathui.js';
 import { mountHint, hintScale } from './hintui.js';
+import { mountCue } from './cueui.js';
+import { waitingForClick } from './waitingcue.js';
 import { mountCornerButton, CORNER_MARGIN } from './cornerbutton.js';
-import { formatAim, formatBelt, spawnTestItems, spawnTestAnimals, readAnimals, readItems } from './overlay.js';
+import { formatTime, formatAim, formatBelt, spawnTestItems, spawnTestAnimals, readAnimals, readFish, readItems, readBobber, readRodTip } from './overlay.js';
 import { createSampler } from './samplers.js';
 import { createController } from './controller.js';
-import { meshRegionCpu } from './regionmesh.js';
+import { createSpans } from './perfspans.js';
+import { gatherRegion } from './regionmesh.js';
+import { createMeshClient } from './meshclient.js';
+import { createMeshQueue } from './meshqueue.js';
+import { createMeshJobs } from './meshjobs.js';
+import { createUploadQueue } from './uploadqueue.js';
+import { UPLOAD_VERTS_PER_FRAME } from './workbudget.js';
 import { REGION_SIZE } from './stream.js';
-import { NEAR, farPlane, look, skyInputs } from './view.js';
-import { sampleSky, easeSky, SKY_SAMPLE_RADIUS } from './skyblend.js';
+import { NEAR, farPlane, look, skyInputs, daylightFactor } from './view.js';
+import { sampleSky, easeSky, blendSky, SKY_SAMPLE_RADIUS } from './skyblend.js';
 import { FOG_GLSL } from '../viewer/fog.js';
 import { SNAP_GLSL, SNAP_SAMPLE_GLSL } from './texsnap.js';
 import { SKY_GLSL } from '../viewer/sky.js';
 import { WATER_GLSL, WATER_DEPTH_GLSL } from '../viewer/water.js';
 import { FrameTimes, FRAME_BUDGET_MS } from './frametimes.js';
+import { parsePixelMode, PIXEL_UNIFORMS } from './pixelmode.js';
 import { debugEnabled } from './debug.js';
 import { parseBlend } from './blend.js';
 import { sceneById } from './scenes.js';
@@ -56,9 +76,9 @@ import { parseSeed } from './seed.js';
 import { History, complete, nameLists } from './consolelogic.js';
 import { OutputBuffer, createConsoleUI } from './consoleui.js';
 import { mountPanelStyle } from './uistyle.js';
-import { snowOnFoliage } from './particles.js';
+import { particleTexture } from './particles.js';
 
-const { InputSampler, Walk, Scene, SimClock, FlyCamera, view_matrix } = game;
+const { InputSampler, Walk, Scene, SimClock, FlyCamera, Wind, view_matrix } = game;
 
 const CHUNK = 64;
 const qs = new URLSearchParams(location.search);
@@ -68,12 +88,13 @@ const raftScene = sceneById(qs.get('scene'))?.id === 'raft';
 const plantDistance = Math.max(0, +(qs.get('plants') ?? 48)); // blocks; beyond it plants shrink away over PLANT_FADE_RANGE
 const blendRadius = parseBlend(qs.get('blend')); // undefined: the legend default
 const logEvery = +(qs.get('log') ?? 0);
+const pixel = parsePixelMode(location.search); // null unless ?pixel=1
 const debug = debugEnabled(location.search); // ?debug=1 or any ?scene=; console keys are gated on it
 window.debugMode = debug;
 
 const canvas = document.getElementById('gl');
 const overlay = document.getElementById('overlay');
-const gl = canvas.getContext('webgl2', { antialias: true });
+const gl = canvas.getContext('webgl2', pixel ? { antialias: true, preserveDrawingBuffer: true } : { antialias: true });
 if (!gl) throw new Error('WebGL2 is not available');
 
 // ---------------------------------------------------------------- shaders
@@ -87,7 +108,8 @@ if (!gl) throw new Error('WebGL2 is not available');
 // above and under water.
 // GLSL for swayOffset in sway.js at `amplitude`: moves `w.xz` by weight `top` along the shared wave.
 const swayGlsl = (amplitude) => `float k = ${SWAY_WAVE.toFixed(3)};
-      w.xz += ${amplitude.toFixed(3)} * top * vec2(sin(swayPhase + (w.x + 0.6 * w.z) * k), cos(swayPhase + (w.z - 0.6 * w.x) * k));`;
+      vec2 wd = windDir;
+      w.xz += ${amplitude.toFixed(6)} * (${SWAY_FLOOR.toFixed(3)} + ${(1 - SWAY_FLOOR).toFixed(3)} * windStrength) * top * sin(swayPhase + dot(w.xz, wd) * k) * wd;`;
 function program(cut) {
   const sh = (type, src) => {
     const s = gl.createShader(type);
@@ -111,7 +133,8 @@ function program(cut) {
     uniform vec3 offset;
     uniform vec3 eye; uniform vec2 plantFade; // start, range (blocks)
     uniform float waterFrame;
-    uniform float swayPhase; // swayPhase in sway.js
+    uniform float swayPhase; // phase from windstate.js
+    uniform vec2 windDir; uniform float windStrength; // dir and strength from windstate.js; dir is 0 when still
     out vec3 vuv; out float vshade; out float vdist; out vec3 vtint; out vec3 vdir; out float vdepth;
     void main() {
       vec3 w = pos * unpack.x + offset;
@@ -136,7 +159,7 @@ function program(cut) {
     precision mediump sampler2DArray;
     in vec3 vuv; in float vshade; in float vdist; in vec3 vtint; in vec3 vdir; in float vdepth;
     uniform sampler2DArray tex; uniform sampler2DArray tintTex;
-    uniform float alpha; uniform float fogStart; uniform float fogEnd; uniform float fogFar; uniform vec3 fogColor; uniform vec3 tint; uniform vec3 sunDir;
+    uniform float alpha; uniform float fogStart; uniform float fogEnd; uniform float fogFar; uniform vec3 fogColor; uniform vec3 tint; uniform vec3 sunDir; uniform float daylight; uniform float biomeTint;
     uniform float waterFresnel; // 1 while drawing water from above the surface
     out vec4 o;
     ${FOG_GLSL}
@@ -153,14 +176,14 @@ function program(cut) {
       float g = texture(tintTex, vuv).r;
       // depth shading is for water seen from above; under water the look is unchanged
       float wd = vdepth * waterFresnel;
-      vec3 c = (t.rgb + g * vtint) / max(t.a, 1.0 / 255.0) * vshade * tint * waterColorFactor(wd);
+      vec3 c = (t.rgb + biomeTint * g * vtint) / max(t.a, 1.0 / 255.0) * vshade * tint * waterColorFactor(wd);
       vec3 vd = normalize(vdir);
       // water reflects the sky: blend toward it at low view angles (as in the viewer)
       c = mix(c, skyColor(fogColor, vec3(vd.x, -vd.y, vd.z), sunDir), waterFresnel * fresnel(vd));
       float f = fogFar > 0.0 ? fogAmount(vdist, fogFar) : clamp((vdist - fogStart) / (fogEnd - fogStart), 0.0, 1.0);
       // above water fog fades toward the sky in the view direction; under water it is flat
       vec3 fc = fogFar > 0.0 ? skyColor(fogColor, vd, sunDir) : fogColor;
-      o = vec4(mix(c, fc, f), ${cut ? (msaa ? 'ca * alpha' : 't.a * alpha') : 'min(alpha * waterAlphaScale(wd), 1.0)'});
+      o = vec4(mix(c, fc, f) * daylight, ${cut ? (msaa ? 'ca * alpha' : 't.a * alpha') : 'min(alpha * waterAlphaScale(wd), 1.0)'});
     }`));
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
@@ -250,19 +273,55 @@ const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 
 // Animals as textured boxes (batch 15): red while hurt, tipped over while dying
 // (see animalPose). Unknown species draw grey.
 const animalModels = {};
-function drawAnimals(mvp, animals) {
+function drawAnimals(mvp, animals, daylight) {
   for (const a of animals) {
     const m = animalModels[a.species] ??= models.addModel(animalBoxes(a.species));
     const { model, tint } = animalPose(a);
-    models.drawModel(mvp, model, m, tint);
+    models.drawModel(mvp, model, m, tint, daylight);
   }
+}
+
+// Fish as textured boxes, drawn opaque before the water pass so the water
+// blends over them. One model per species and body height for the body and
+// dorsal fin, one for the tail plate, which swings on its own (fishDraw);
+// squid have no tail and draw the body model only.
+const fishModels = {};
+const tailTracker = createTailTracker();
+function drawFish(mvp, fish, timeSeconds, daylight) {
+  const swings = tailTracker.update(fish, timeSeconds);
+  for (const { species, height, part, model, tint } of fishDraw(fish, swings)) {
+    const m = fishModels[`${species}/${height}/${part}`] ??= models.addModel(fishPart(species, height, part));
+    models.drawModel(mvp, model, m, tint, daylight);
+  }
+}
+
+// The bobber cube and its line, drawn with the fish (nothing while no line is out).
+let bobberModels = null;
+function drawBobber(mvp, bobber, tip, daylight) {
+  const d = bobberDraw(bobber, tip);
+  if (!d) return;
+  bobberModels ??= { bobber: models.addModel(bobberBoxes()), line: models.addModel(lineBoxes()) };
+  models.drawModel(mvp, d.bobber, bobberModels.bobber, undefined, daylight);
+  if (d.line) models.drawModel(mvp, d.line, bobberModels.line, d.lineTint, daylight);
 }
 
 // Loose items as camera-facing icon slabs, one model per item name.
 const itemModels = {};
-function drawItems(mvp, items, timeSeconds, camera) {
+function drawItems(mvp, items, timeSeconds, camera, daylight) {
   for (const { key, model } of itemDraws(items, timeSeconds, camera)) {
-    models.drawModel(mvp, model, itemModels[key] ??= models.addModel(itemBoxes(key)));
+    models.drawModel(mvp, model, itemModels[key] ??= models.addModel(itemBoxes(key)), undefined, daylight);
+  }
+}
+
+// Particles with art (particleTexture) as camera-facing slabs like the loose
+// items, one model per texture; the rest as boxes, snow flakes solid white.
+const particleModels = {};
+function drawParticles(mvp, particles, camera, daylight) {
+  for (const p of particles) {
+    const tex = particleTexture(p);
+    if (!tex) { drawBox(mvp, [...p.pos.map((v) => v - p.size), ...p.pos.map((v) => v + p.size)], p.snow ? 'flake' : true); continue; }
+    const m = particleModels[tex] ??= models.addModel([{ lo: [-0.5, -0.5, -0.01], size: [1, 1, 0.02], faces: { front: tex, back: tex, ...CLEAR_EDGES } }]);
+    models.drawModel(mvp, itemPose({ pos: p.pos, size: 2 * p.size, id: 0 }, 0, camera), m, undefined, daylight);
   }
 }
 
@@ -319,7 +378,10 @@ function quadIndexBuffer(quads) {
 
 // Work done this frame, kept with the frame time when the frame is a hitch.
 let work = { meshed: 0, remeshed: 0, verts: 0, ticks: 0, chunks: 0 };
-function upload({ verts, faces }, offset) {
+const spans = createSpans();
+window.perfSpans = spans.take;
+const upload = (buf, offset) => spans.span('upload', () => uploadBuffers(buf, offset));
+function uploadBuffers({ verts, faces }, offset) {
   if (!faces) return null;
   work.verts += verts.byteLength / VERTEX_BYTES;
   const ib = quadIndexBuffer(faces);
@@ -362,6 +424,7 @@ if (!scene) { // stand on the highest block of the spawn column
   while (top > 0 && !walk.block_at(CHUNK / 2, top, CHUNK / 2)) top--;
   if (top > 0) walk.teleport(CHUNK / 2, top + 1.5, CHUNK / 2); // 0: region not loaded yet, keep the start
 }
+if (pixel && !scene) walk.teleport(pixel.pose[0], pixel.pose[1] - 1.62, pixel.pose[2]); // stream around the pose
 const surfaceY = walk.feet()[1];
 const loadRadius = Walk.load_radius();
 if (scene) { spawnTestItems(walk); spawnTestAnimals(walk); }
@@ -371,7 +434,7 @@ const names = [];
 const legendJson = terrain.legend();
 for (const b of JSON.parse(legendJson).blocks) names[b.id] = b.name;
 const faceLayer = await loadTiles(gl, B, names, '../viewer/textures.json');
-const ctx = legendContext(legendJson, faceLayer, variantTable(LAYER_NAMES, VARIANTS));
+const ctx = legendContext(legendJson, faceLayer, variantTable(LAYER_NAMES, VARIANTS), frontLayers(B));
 // Textured-model drawer (modelgl.js); nothing is drawn with it yet. Without the
 // export it still builds, with every face grey.
 const tileset = await fetch('../viewer/textures.json').then((r) => r.json()).catch(() => ({ palette: {}, batches: {} }));
@@ -411,9 +474,22 @@ const setSnow = (key, cells) => {
   snowCells = [...regionSnow.values()].flat();
 };
 const freeParts = (m) => { gl.deleteVertexArray(m.vao); gl.deleteBuffer(m.buf); };
-function meshRegion({ rx, rz }, remesh = false) {
-  work[remesh ? 'remeshed' : 'meshed']++;
-  const { mesh: m, blocks, tints, origin: [x, z] } = meshRegionCpu({ walk, terrain, ctx, seed, blendRadius }, { rx, rz });
+// Streamed regions are meshed in a worker (meshjobs.js); only the upload happens here.
+const meshJobs = createMeshJobs({
+  queue: createMeshQueue({ limit: 2 }),
+  client: createMeshClient({
+    spawn: () => new Worker(new URL('./meshworker.js', import.meta.url), { type: 'module' }),
+    init: { ctx, seed, blendRadius },
+  }),
+  gather: (rx, rz) => gatherRegion({ walk }, { rx, rz }).blocks,
+});
+const uploads = createUploadQueue({ budget: UPLOAD_VERTS_PER_FRAME });
+let uploadCentre = { rx: 0, rz: 0 }; // the last frame's region centre, for frames without streaming
+// Vertices in a finished mesh over its parts, as uploadBuffers counts them.
+const meshVerts = (m) => Object.keys(meshes).reduce((n, k) => n + (m[k]?.faces ? m[k].verts.byteLength / VERTEX_BYTES : 0), 0);
+function uploadRegion({ rx, rz, kind, result: { mesh: m, tints, origin: [x, z], snow } }) {
+  work[kind === 'new' ? 'meshed' : 'remeshed']++;
+  freeRegion({ rx, rz }); // a remesh replaces the old meshes only now, so the region never blinks out
   if (rx === 0 && rz === 0 && !skyReady) skyColor = skyTarget = ramp3(tints.centre.biome.sky, tints.centre.t).map((v) => v / 255);
   const parts = {};
   for (const k of Object.keys(meshes)) {
@@ -422,7 +498,7 @@ function meshRegion({ rx, rz }, remesh = false) {
     if (part) meshes[k].push(part);
   }
   regionParts.set(`${rx},${rz}`, parts);
-  setSnow(`${rx},${rz}`, snowOnFoliage(blocks, REGION_SIZE, 1, [x, z]));
+  setSnow(`${rx},${rz}`, snow);
 }
 function freeRegion({ rx, rz }) {
   const parts = regionParts.get(`${rx},${rz}`);
@@ -474,9 +550,10 @@ if (scene) {
   fly.teleport(x, y + 24, z);
 }
 const controller = createController({ input, walk, fly, clock, document, flying, stream: scene ? null : { budget: 1 },
-  sprintFov: { base: sampler.fov_degrees, extra: sampler.sprint_fov_extra_degrees, seconds: sampler.sprint_fov_ease_seconds } });
+  sprintFov: { base: sampler.fov_degrees, extra: sampler.sprint_fov_extra_degrees, seconds: sampler.sprint_fov_ease_seconds }, messages: game.message_templates() });
 const deathView = mountDeath(document, tileset, controller);
 const hint = mountHint(document, tileset);
+const cue = mountCue(document, tileset);
 // The debug readout folds into a top-left button: open by default only in debug mode, and the choice is remembered.
 let overlayOpen = debug;
 try { overlayOpen = JSON.parse(localStorage.getItem('overlayOpen') ?? String(debug)) === true; } catch { /* blocked storage: use the default */ }
@@ -522,37 +599,56 @@ function drawParts(prog, parts) {
 }
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const windField = new Wind(seed);
+const windState = createWindState(windField, Wind, SWAY_SPEED);
+let lastWind = null; // windState.frame of the previous render
+let simTicks = 0; // sim ticks this session, the wind field's clock
 
 function render(now) {
   work = { meshed: 0, remeshed: 0, verts: 0, ticks: 0, chunks: 0 };
   remeshFarm();
 
-  const snow = reducedMotion.matches ? null : { cells: snowCells, phase: swayPhase(now, false) };
-  const { ticks, alpha, eye, yaw, pitch, fov, flying, aim, underwater, regions, particles } = controller.frame(lastFrame === null ? 0 : (now - lastFrame) / 1000, snow);
+  const snow = reducedMotion.matches || !lastWind ? null : { cells: snowCells, wind: lastWind }; // last frame's wind: this frame's needs the eye
+  let { ticks, alpha, eye, yaw, pitch, fov, flying, aim, underwater, regions, particles } = spans.span('tick', () => controller.frame(lastFrame === null ? 0 : (now - lastFrame) / 1000, snow));
+  if (pixel) [eye, yaw, pitch] = [pixel.pose.slice(0, 3), pixel.pose[3], pixel.pose[4]];
   work.ticks = ticks;
+  simTicks += ticks;
+  const wind = windState.frame(eye[0], eye[2], simTicks, alpha, (now - (lastFrame ?? now)) / 1000, reducedMotion.matches, walk.wind_pin());
+  if (reducedMotion.matches) wind.dir = [0, 0];
+  lastWind = wind;
   if (regions) {
     work.chunks = regions.chunks;
-    regions.free.forEach(freeRegion);
-    regions.mesh.forEach((r) => meshRegion(r));
-    // An edit changed these regions' blocks, or a new neighbour left them stale: mesh them again.
-    for (const r of regions.remesh) {
-      freeRegion(r);
-      meshRegion(r, true);
-    }
+    for (const r of regions.free) { meshJobs.cancel(r.rx, r.rz); uploads.cancel(r.rx, r.rz); freeRegion(r); }
+    // Edits go first in the queue, so their remesh does not wait behind new regions.
+    for (const r of regions.mesh) meshJobs.submit({ ...r, kind: 'new' });
+    for (const r of regions.remesh) meshJobs.submit(r);
+    meshJobs.pump(regions.centre);
+  }
+  // Ready meshes wait in the upload queue and go to the GPU nearest first, up to a vertex budget a frame.
+  for (const job of meshJobs.take()) uploads.add({ ...job, verts: meshVerts(job.result.mesh) });
+  if (regions) uploadCentre = regions.centre;
+  spans.span('mesh', () => uploads.take(uploadCentre).forEach(uploadRegion));
+
+  if (pixel) { // quiet frames in a row: nothing queued, in flight or left to upload (pixelpass.mjs waits on this)
+    const idle = regions && regions.loaded > 0 && !regions.pending && !meshJobs.busy && !uploads.pending;
+    window.pixelQuietFrames = idle ? (window.pixelQuietFrames ?? 0) + 1 : 0;
   }
 
   const dpr = window.devicePixelRatio || 1;
-  const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  const w = pixel ? pixel.width : Math.round(canvas.clientWidth * dpr), h = pixel ? pixel.height : Math.round(canvas.clientHeight * dpr);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   gl.viewport(0, 0, w, h);
   const fogFar = (loadRadius + 0.5) * REGION_SIZE * 1.1;
   const dtSky = lastFrame === null ? 0 : (now - lastFrame) / 1000;
   if (now - skySampleAt > 250) { skySampleAt = now; skyTarget = sampleSkyAt(eye); if (!skyReady) skyColor = skyTarget; skyReady = true; }
   skyColor = easeSky(skyColor, skyTarget, dtSky);
-  const view = look({ underwater, skyColor, fogFar, water: ctx.COLORS[B.water] });
+  const day = pixel ? null : controller.state.day;
+  const base = underwater || !day ? skyColor : blendSky(skyColor, day.daylight, walk.daylight_at(0), Array.from(walk.night_sky()), Array.from(walk.dusk_sky()));
+  let view = look({ underwater: underwater && !pixel, skyColor: base, fogFar, water: ctx.COLORS[B.water] });
+  if (pixel) view = { ...view, ...PIXEL_UNIFORMS };
   gl.clearColor(...view.fogColor, 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  const sky = skyInputs(view, yaw, pitch, fov * Math.PI / 180, w / h);
+  const sky = skyInputs(view, yaw, pitch, fov * Math.PI / 180, w / h, pixel ? PIXEL_UNIFORMS.sunDir : controller.state.day?.sunDir);
   if (sky) {
     gl.useProgram(skyProg);
     gl.uniform3fv(skyProg.u('camRight'), sky.right);
@@ -586,18 +682,28 @@ function render(now) {
     gl.uniform1f(prog.u('fogFar'), view.fogFar);
     gl.uniform3fv(prog.u('eye'), eye);
     gl.uniform3fv(prog.u('tint'), view.tint);
+    gl.uniform1f(prog.u('daylight'), daylightFactor(day));
+    gl.uniform1f(prog.u('biomeTint'), pixel ? PIXEL_UNIFORMS.biomeTint : 1);
     gl.uniform1f(prog.u('alpha'), a);
     gl.uniform1f(prog.u('waterFresnel'), 0);
     gl.uniform1f(prog.u('waterFrame'), waterFrame(now, reducedMotion.matches));
-    gl.uniform1f(prog.u('swayPhase'), swayPhase(now, reducedMotion.matches));
+    gl.uniform1f(prog.u('swayPhase'), wind.phase);
+    gl.uniform2fv(prog.u('windDir'), wind.dir);
+    gl.uniform1f(prog.u('windStrength'), wind.strength);
     if (prog === cutProg) gl.uniform2f(prog.u('plantFade'), plantDistance, PLANT_FADE_RANGE);
   };
   bind(solidProg, 1); drawParts(solidProg, meshes.opaque);
   bind(cutProg, 1); cut(() => drawParts(cutProg, meshes.cutout));
   if (scene) {
     const [dx, dy, dz] = walk.raft_offset(flying ? 1 : alpha);
-    models.drawModel(mvp, raftMatrix([dx, dy, dz], walk.raft_heading(flying ? 1 : alpha), walk.raft_pivot(), scene.min), raftModel);
+    const raft = raftMatrix([dx, dy, dz], walk.raft_heading(flying ? 1 : alpha), walk.raft_pivot(), scene.min);
+    models.drawModel(mvp, raft, raftModel, undefined, daylightFactor(day));
+    for (const { key, model } of stationDraws(readStations(walk), raft, scene.min)) {
+      models.drawModel(mvp, model, itemModels[key] ??= models.addModel(itemBoxes(key)), undefined, daylightFactor(day));
+    }
   }
+  drawFish(mvp, readFish(walk), now / 1000, daylightFactor(day));
+  drawBobber(mvp, readBobber(walk), readRodTip(walk, flying ? 1 : alpha), daylightFactor(day));
   gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   gl.depthMask(false);
   // Water faces point out of the water, so from below the surface they are
@@ -610,15 +716,16 @@ function render(now) {
   bind(solidProg, 0.72); drawParts(solidProg, meshes.ice);
   gl.depthMask(true);
   gl.bindVertexArray(null);
-  if (scene) drawAnimals(mvp, readAnimals(walk));
-  drawItems(mvp, readItems(walk), now / 1000, { yaw });
+  if (scene) drawAnimals(mvp, readAnimals(walk), daylightFactor(day));
+  drawItems(mvp, readItems(walk), now / 1000, { yaw }, daylightFactor(day));
   if (!flying && aim.box) drawBox(mvp, aim.box, aim.kind === 'entity');
-  for (const { pos, size, snow } of particles) drawBox(mvp, [...pos.map((v) => v - size), ...pos.map((v) => v + size)], snow ? 'flake' : true);
+  drawParticles(mvp, particles, { yaw }, daylightFactor(day));
   if (!flying) drawHeld(proj);
   inventoryView.update(controller.state.inventory, controller.state.belt);
   deathView.update(controller.state.dead);
   hud.update(flying ? { ...controller.state.hud, crosshair: false } : controller.state.hud);
   hint.update(input.locked);
+  cue.update(waitingForClick(input));
 
   if (lastFrame !== null) frames.push(now - lastFrame, work);
   lastFrame = now;
@@ -634,6 +741,8 @@ function render(now) {
       (hitch ? `${hitch}\n` : '') +
       `${flying ? 'fly' : 'walk'} (F to switch)${underwater ? ', under water' : ''}
 cheated: ${walk.cheated() ? 'yes' : 'no'}
+${formatTime(walk.time_of_day(), walk.day_frozen())}
+${formatWind(wind.vec[0], wind.vec[1], wind.strength, windField.roughness(eye[0], eye[2]), windField.ground_multiplier(eye[0], eye[2]))}
 pos ${eye.map((v) => v.toFixed(1)).join(' ')}${flying ? "" : `
 ${formatBelt(controller.state.belt)}
 ${formatAim(aim)}`}`;

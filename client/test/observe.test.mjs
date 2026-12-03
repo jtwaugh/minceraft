@@ -38,8 +38,13 @@ test('fresh session: player data holds no debug path, debug data holds them', ()
   const p = playerObservation(s);
   assert.equal(p.mode, 'walk');
   assert.equal(p.locked, false);
+  assert.equal(p.prompt, 'Click to play');
+  assert.equal(p.hint, 'open');
+  assert.equal(PATHS.prompt, 'player');
+  assert.equal(PATHS.hint, 'player');
   assert.deepEqual(p.hud.hearts, { full: 10, half: 0, empty: 0 });
   assert.equal(p.hud.belt.slots.length, 5);
+  assert.equal(p.hud.ready, 'none');
   assert.equal(p.console, null);
   const keys = JSON.stringify(p);
   for (const [path, kind] of Object.entries(PATHS)) {
@@ -68,4 +73,16 @@ test('after steps: slot, aim and console show up', () => {
   assert.equal(playerObservation(s).mode, 'console');
   assert.deepEqual(Object.keys(playerObservation(s).console), ['text', 'last']);
   s.close();
+});
+
+test('the work and render counters are diagnostic, and no other path moved class', () => {
+  const diagnostic = ['regions.max_per_frame', 'chunks.max_per_tick', 'verts.max_per_frame', 'events.overbudget', 'render.faults'];
+  assert.deepEqual(Object.keys(PATHS).filter((p) => PATHS[p] === 'diagnostic').sort(), diagnostic.sort());
+  assert.equal(PATHS['regions.loaded'], 'debug');
+  const s = createSession(['walk', 'stream']);
+  try {
+    const d = debugObservation(s);
+    for (const p of diagnostic) assert.ok(p in d, p);
+    assert.ok(!JSON.stringify(playerObservation(s)).includes('max_per_frame'));
+  } finally { s.close(); }
 });

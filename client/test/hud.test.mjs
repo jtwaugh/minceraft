@@ -149,3 +149,113 @@ test('the timer is a panel, then the phase icon, then the digits', async () => {
   assert.equal(timer.children.length, 4);
   assert.equal(timer.children[0].tag, 'canvas');
 });
+
+test('ready is the selected tool while the hands are empty', () => {
+  const ready = (b) => hudModel({ belt: { ...belt, ...b }, health: 20, maxHealth: 20 }).ready;
+  assert.equal(ready({ selected: 0, held: 'empty' }), null);
+  assert.equal(ready({ selected: 2, held: 'tool:hoe' }), 'hoe');
+  assert.equal(ready({ selected: 2, hands: 'seeds', held: 'item:seeds' }), null);
+});
+
+test('the tools are stowed while the hands are full', () => {
+  const stowed = (b) => hudModel({ belt: { ...belt, ...b }, health: 20, maxHealth: 20 }).stowed;
+  assert.equal(stowed({ selected: 2, hands: null, held: 'tool:hoe' }), false);
+  assert.equal(stowed({ selected: 2, hands: 'seeds', held: 'item:seeds' }), true);
+});
+
+test('the hands frame draws the ready tool faded, a carried item opaque, and nothing else only the frame', async () => {
+  const { mountHud } = await import('../hud.js');
+  const { hudLayout } = await import('../hudlayout.js');
+  globalThis.ImageData = class { constructor(d, w, h) { Object.assign(this, { data: d, width: w, height: h }); } };
+  const grid = (w, h) => Array(h).fill('a'.repeat(w));
+  const set = { palette: { a: '#ffffff' }, batches: { ui: { textures: { slot: grid(10, 10), slot_selected: grid(10, 10), sun: grid(8, 8), crosshair: grid(7, 7), panel_c: grid(4, 4), sword: grid(8, 8), hoe: grid(6, 6), font_unknown: grid(5, 7), heart_full: grid(9, 9), heart_half: grid(9, 9), heart_empty: grid(9, 9), ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => [`digit_${d}`, grid(4, 6)])) } } } };
+  const draw = (b) => {
+    const doc = fakeDocument();
+    const m = hudModel({ belt: { ...belt, ...b }, health: 20, maxHealth: 20, secondsLeft: 42 });
+    mountHud(doc, set, doc.body, { innerWidth: 800, innerHeight: 450 }).update(m);
+    const [, , hands, , , , , slot] = doc.body.children[1].children;
+    return { hands, slot, hs: hudLayout(m, set, { w: 800, h: 450 }).rects.handsSlot };
+  };
+  const ready = draw({ selected: 2, held: 'tool:hoe' });
+  assert.equal(ready.slot.children.length, 2);
+  assert.equal(ready.slot.children[1].style.left, `${ready.hs.icon.x - ready.hs.x}px`);
+  assert.ok(Number(ready.slot.children[1].style.opacity) > 0 && Number(ready.slot.children[1].style.opacity) < 1);
+  assert.equal(ready.hands.children.length, 0);
+  const carried = draw({ hands: 'sword', held: 'item:sword' });
+  assert.equal(carried.slot.children.length, 2);
+  assert.ok(carried.slot.children[1].style.opacity === undefined || Number(carried.slot.children[1].style.opacity) === 1);
+  assert.equal(carried.hands.children.length, 1);
+  const none = draw({ selected: 0, held: 'empty' });
+  assert.equal(none.slot.children.length, 1);
+});
+
+test('every belt slot is dim exactly while stowed, and the selection is unchanged', () => {
+  const model = (b) => hudModel({ belt: { ...belt, ...b }, health: 20, maxHealth: 20 });
+  const empty = model({ selected: 2, hands: null, held: 'tool:hoe' });
+  const full = model({ selected: 2, hands: 'seeds', held: 'item:seeds' });
+  assert.deepEqual(empty.slots.map((s) => s.dim), [false, false, false, false, false]);
+  assert.deepEqual(full.slots.map((s) => s.dim), [true, true, true, true, true]);
+  assert.equal(full.selected, 2);
+  assert.deepEqual(full.slots.map((s) => s.selected), empty.slots.map((s) => s.selected));
+});
+
+test('while stowed the belt frames and icons are drawn faded; with empty hands they are opaque', async () => {
+  const { mountHud } = await import('../hud.js');
+  globalThis.ImageData = class { constructor(d, w, h) { Object.assign(this, { data: d, width: w, height: h }); } };
+  const grid = (w, h) => Array(h).fill('a'.repeat(w));
+  const set = { palette: { a: '#ffffff' }, batches: { ui: { textures: { slot: grid(10, 10), slot_selected: grid(10, 10), sun: grid(8, 8), crosshair: grid(7, 7), panel_c: grid(4, 4), sword: grid(8, 8), hoe: grid(6, 6), font_unknown: grid(5, 7), heart_full: grid(9, 9), heart_half: grid(9, 9), heart_empty: grid(9, 9), ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => [`digit_${d}`, grid(4, 6)])) } } } };
+  const draw = (b) => {
+    const doc = fakeDocument();
+    mountHud(doc, set, doc.body, { innerWidth: 800, innerHeight: 450 }).update(hudModel({ belt: { ...belt, ...b }, health: 20, maxHealth: 20 }));
+    return doc.body.children[1].children[5].children;
+  };
+  const alpha = (el) => (el.style.opacity === undefined ? 1 : Number(el.style.opacity));
+  // Each slot is its frame, its icon if it has one, then its number.
+  const art = (slots) => slots.flatMap((el) => el.children.slice(0, -1));
+  const stowed = draw({ hands: 'seeds', held: 'item:seeds' });
+  assert.ok(stowed[1].className.includes('selected'));
+  assert.ok(art(stowed).length > stowed.length);
+  for (const el of art(stowed)) assert.ok(alpha(el) > 0 && alpha(el) < 1);
+  for (const el of art(draw({ hands: null, held: 'tool:sword' }))) assert.equal(alpha(el), 1);
+});
+
+test('the hands frame pulses in proportion to pulse and draws plainly at 0', async () => {
+  const { mountHud, pulseStyle } = await import('../hud.js');
+  assert.deepEqual(pulseStyle(0), { transform: '', filter: '' });
+  const scale = (p) => Number(pulseStyle(p).transform.match(/scale\(([\d.]+)\)/)[1]);
+  const bright = (p) => Number(pulseStyle(p).filter.match(/brightness\(([\d.]+)\)/)[1]);
+  assert.ok(scale(0.5) > 1 && scale(1) > scale(0.5));
+  assert.ok(bright(0.5) > 1 && bright(1) > bright(0.5));
+  globalThis.ImageData = class { constructor(d, w, h) { Object.assign(this, { data: d, width: w, height: h }); } };
+  const grid = (w, h) => Array(h).fill('a'.repeat(w));
+  const set = { palette: { a: '#ffffff' }, batches: { ui: { textures: { slot: grid(10, 10), slot_selected: grid(10, 10), sun: grid(8, 8), panel_c: grid(4, 4), sword: grid(8, 8), ...Object.fromEntries(['heart_full', 'heart_half', 'heart_empty'].map((n) => [n, grid(9, 9)])), ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => [`digit_${d}`, grid(4, 6)])) } } } };
+  const doc = fakeDocument();
+  const hud = mountHud(doc, set, doc.body, { innerWidth: 800, innerHeight: 450 });
+  const slot = () => doc.body.children[1].children[7];
+  const b = { ...belt, hands: 'sword', held: 'item:sword' };
+  hud.update(hudModel({ belt: b, health: 20, maxHealth: 20, pulse: 0.5 }));
+  assert.equal(slot().style.transform, pulseStyle(0.5).transform);
+  assert.equal(slot().style.filter, pulseStyle(0.5).filter);
+  hud.update(hudModel({ belt: b, health: 20, maxHealth: 20, pulse: 0 }));
+  assert.equal(slot().style.transform, '');
+  assert.equal(slot().style.filter, '');
+});
+
+test('the message element draws the text and takes its opacity from the model', async () => {
+  const { mountHud } = await import('../hud.js');
+  globalThis.ImageData = class { constructor(d, w, h) { Object.assign(this, { data: d, width: w, height: h }); } };
+  const grid = (w, h) => Array(h).fill('a'.repeat(w));
+  const set = { palette: { a: '#ffffff' }, batches: { ui: { textures: { slot: grid(10, 10), slot_selected: grid(10, 10), crosshair: grid(7, 7), panel_c: grid(4, 4), font_unknown: grid(5, 7), heart_full: grid(9, 9), heart_half: grid(9, 9), heart_empty: grid(9, 9) } } } };
+  const doc = fakeDocument();
+  const hud = mountHud(doc, set, doc.body, { innerWidth: 800, innerHeight: 450 });
+  const message = () => doc.body.children[1].children.find((e) => e.id === 'hud-message');
+  const model = (text, alpha) => hudModel({ belt, health: 20, maxHealth: 20, message: { text, alpha } });
+  hud.update(model('Hi', 0.5));
+  assert.equal(message().children.length, 1);
+  assert.equal(message().style.opacity, 0.5);
+  hud.update(model('Hi', 0.25));
+  assert.equal(message().style.opacity, 0.25);
+  hud.update(model('', 0));
+  assert.equal(message().children.length, 0);
+  assert.equal(message().style.opacity, 0);
+});

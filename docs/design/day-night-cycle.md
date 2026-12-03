@@ -5,8 +5,8 @@ scope: game
 source: "#1748"
 superseded_by: ""
 phases:
-  A: todo
-  B: todo
+  A: done
+  B: done
 ---
 
 ## Current state
@@ -14,12 +14,13 @@ phases:
 Checked against `master` (731a1ff).
 
 - **Phase clock:** `crates/game/src/phase.rs` is the gathering/service clock (`PhaseClock`, lengths from `data/phases.toml`, 120 s each, pure function of the tick). `crates/game/src/clock.rs` has the fixed 20 Hz tick (`TICKS_PER_SECOND`). The wasm side exposes `phase()` and `phase_seconds_left()` in `crates/game-web/src/lib.rs`; the HUD shows them (`client/hud.js`, `timer`).
-- **Sun:** `SUN_DIR` is a constant in `client/view.js:30`, returned as `sunDir` by the view and passed to the sky pass and the main program in `client/scene.js` (uniforms at ~lines 563 and 583).
-- **Sky colour:** `skyColor(base, dir, sunDir)` and its GLSL mirror are in `viewer/sky.js`; the sky pass, fog (`fogFar`) and water reflection in `client/scene.js` (~lines 159-195) all call it. `client/skyblend.js` eases the base colour from `sky_ramp` in `data/biomes.toml`.
-- **Tint path:** the main program has a per-vertex `tint` attribute and a `tint` uniform (`client/scene.js`); shade and AO are baked per face in `crates/mesh`. No scene-wide light level or per-block sky light exists.
+- **Sun:** the sun now follows the clock: `readDay` in `client/daylook.js` gives `sunDir` and `daylight` to the controller, and `client/scene.js` passes `controller.state.day?.sunDir` to the sky pass and main program. `SUN_DIR` in `client/view.js:30` remains only as the default for `skyInputs` and the fixed `?pixel=1` render (`client/pixelmode.js`).
+- **Sky colour:** `skyColor(base, dir, sunDir)` and its GLSL mirror are in `viewer/sky.js`; the sky pass, fog (`fogFar`) and water reflection in `client/scene.js` all call it. `client/skyblend.js` eases the base colour from `sky_ramp` in `data/biomes.toml` and `blendSky` blends it toward night and dusk colours.
+- **Light path:** the main program multiplies the final colour by a `daylight` uniform (`client/scene.js`, fed by `daylightFactor` in `client/view.js`), alongside the per-vertex `tint` attribute and uniform; shade and AO stay baked per face in `crates/mesh`. No per-block sky light exists.
 - **Console:** commands are defined in Rust in `crates/game/src/commands.rs` (`tp`, `give`, `spawn`, `pause`, `resume`, `step`, ...), not in a data file. `data/commands.toml` holds only cheat-code aliases (`[[alias]]`).
-- **Reduced motion:** `client/scene.js:524` reads `prefers-reduced-motion`; it zeroes sway and water frames only. Nothing day-related is affected yet.
-- **Not built:** no `time_of_day`, `sun_dir`, `daylight`, `data/day.toml`, `time` command or time readout.
+- **Reduced motion:** `client/scene.js` (~line 584) reads `prefers-reduced-motion`; it gates sway, snow and water frames only. The day cycle ignores it.
+- **Phase A done (plan #1888):** `data/day.toml`, `DayClock` (`crates/game/src/day.rs`), `time_of_day`, `sun_dir` and `daylight` (PRs #1851, #1869, #1880); the Walker holds the clock with an offset and freeze flag (#1898); the `time` console command (#1899); wasm exports in `crates/game-web` (#1900); time in the debug readout (#1929).
+- **Phase B done (plans #1951, #2126):** wasm `day_ticks`, `sun_dir_at`, `daylight_at` (#1980); `readDay` in `client/daylook.js` gives the interpolated sun and daylight to the controller (#2003); the sun follows `sun_dir` (#2044); night and dusk sky colours in `data/day.toml` (#2002); `blendSky` in `client/skyblend.js` (#2088); the daylight uniform on terrain and plants (#2120) and on entities and models (#2123). The raft scene uses the same render path, and `client/test/scripts/day.input` covers it; the root menu is a DOM list with no backdrop, so no code was needed for #1959. The look itself stays a `[manual check]`.
 - **Waiting on this:** `villages-and-villagers.md` (note 10, deferred home-at-night), `fish-and-fishing.md` (spawning ignores time of day), `world-layout.md` Phase C (fish query omits time of day), `wind.md` (no daily swing), SPEC "Crop growth" (decided in #392, waits on a separate sky-light value).
 
 ## Reconciliation notes
@@ -96,7 +97,7 @@ The world is always mid-afternoon. The sun direction is a fixed constant, the sk
 - **Beta facts.** SPEC.md doesn't give Beta's day length, sun path or how much light darkens at night. Day length, sun path and visuals are project choices and don't need them. But the crop rule "light ≥ 9 including time-of-day darkening" (SPEC "Crop growth") ties a number to the darkening curve. Whether that darkening must match Beta is a `spec-question` (`research` if yes, `decision` if this project picks its own curve). Don't fill it from memory.
 - **Determinism.** Time of day depends only on the tick and data, never on frame rate or wall-clock time. A replay reproduces it.
 - **Saved games / long sessions.** Tick is a `u64`. Make sure the time maths keeps precision over long sessions (use the tick modulo the day length, not a float of the raw tick).
-- **The raft scene and menus.** Check whether the root menu backdrop and any fixed scenes (raft-scene-feedback) should freeze at a nice time of day or follow the clock.
+- **The raft scene and menus.** The root menu backdrop and any fixed scenes (raft-scene-feedback) follow the clock; none freezes at a chosen time of day. (Decided in #1959.)
 - **Night readability.** Dark enough to feel like night, never so dark the HUD or nearby blocks can't be read. Make the minimum brightness tunable, and the maintainer judges it by eye. `[manual check]`
 - **Cost.** A few trig calls per frame, plus one uniform. Wasm size before and after.
 - **World output: unchanged.** No block, height, biome or decoration depends on time of day.
@@ -108,9 +109,8 @@ The world is always mid-afternoon. The sun direction is a fixed constant, the sk
 
 **Phase A.** Sim function and data, no visible change. Add `data/day.toml` (day length in seconds, start time of day, sun path tilt and azimuth, minimum daylight, dawn and dusk widths) and a `DayClock` in `crates/game` (next to `phase.rs`, with a `DataFile` entry for errors) giving `time_of_day`, `sun_dir` and `daylight` as pure functions of an integer tick. Export them from `crates/game-web`. Add a console `time` command in `crates/game/src/commands.rs` (show, set, freeze) and the time in the debug readout. Done when unit tests cover: `time_of_day` wraps at the day length and is exact at a very large tick (for example near `u64::MAX / 2`); `sun_dir` is a unit vector, above the horizon by day and below it at night; `daylight` is smooth, never below the minimum, and 1 at noon; the command changes the value and a replay with the same commands reproduces it; and the data file rejects non-positive lengths.
 
-**Phase B.** Client follows the clock. Replace `SUN_DIR` in `client/view.js` with the wasm `sun_dir`, interpolated by the step alpha; blend the sky base toward the data night and dusk colours by `daylight` (in `client/skyblend.js` or a sibling), keeping `viewer/sky.js` unchanged when no time is given; multiply terrain, plants and entities by `daylight` through one uniform in `client/scene.js`. Decide the root menu backdrop and raft scene (Open question 3) here. Done when client tests (the input-script DSL in `client/test/`, no screenshots) show the sun direction and daylight uniform at several set times, that the sky base is the biome mix at full daylight, and that `preview.mjs` and the viewer still run; the look itself is a `[manual check]`. State the wasm size before and after and that world output is unchanged.
+**Phase B.** Client follows the clock. Replace `SUN_DIR` in `client/view.js` with the wasm `sun_dir`, interpolated by the step alpha; blend the sky base toward the data night and dusk colours by `daylight` (in `client/skyblend.js` or a sibling), keeping `viewer/sky.js` unchanged when no time is given; multiply terrain, plants and entities by `daylight` through one uniform in `client/scene.js`. The root menu backdrop and fixed scenes (the raft scene) follow the clock like everything else; nothing is frozen. Done when client tests (the input-script DSL in `client/test/`, no screenshots) show the sun direction and daylight uniform at several set times, that the sky base is the biome mix at full daylight, and that `preview.mjs` and the viewer still run; the look itself is a `[manual check]`. State the wasm size before and after and that world output is unchanged. (Decided in #1959.)
 
 ## Open questions
 
 1. **Does the crop-light darkening need to match Beta?** SPEC "Crop growth" says "light at the block above is at least 9, including time-of-day darkening". A. Project's own curve (a `decision` spec-question; the planner opens it when crop growth is planned). B. Match Beta (a `research` spec-question for the maintainer's machine). Not needed for Phases A and B here.
-3. **Do the root menu backdrop and fixed scenes follow the clock?** A. Follow the clock. B. Freeze at a chosen time of day, set in `data/day.toml`. Suggest B for the menu so it looks the same each visit.

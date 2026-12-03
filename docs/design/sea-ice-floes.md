@@ -5,13 +5,15 @@ scope: generator
 source: "#1597"
 superseded_by: ""
 phases:
-  A: todo
+  A: done
   B: todo
 ---
 
 ## Current state
 
-- **Hard edge today.** `crates/terrain/src/lib.rs` (~line 902) sets `frozen = t < 0.5 && !open_water(wx, wz)`. The density fill puts `ICE` at `y = SEA_LEVEL - 1` when `frozen`, and `Generator::surface` does the same for a beach/stone-patch water top. `t` is the unquantised column temperature after the temperature biases.
+- **Phase A done (plan #1629).** `floe_ice` block and `is_sea_ice` (#1688), layout and mesh/viewer accept it (#1707, #1734), crack textures with client-side variants (#1786), `data/sea_ice.toml` and `Biases::hard_ice_edge` (#1673), and the floe rule with determinism, subset, clumping and no-snow tests in `crates/terrain/src/tests_ice.rs` (#1847). Phase B is still `todo`; the notes below describing the hard edge predate Phase A.
+- **Phase B partly built (plan #2204 open).** The `broken_ice` rule field and habitat are in `data/habitats.toml`, `crates/layout/src/habitat_rules.rs` and `habitat_map.rs` (band columns that are not `frozen` classify `broken_ice`; #2109, #2110). `Climate::sea_ice_band` (default `true`) is in `crates/layout/src/level.rs` and round-trips (#2205, `level_tests.rs`). Still missing: `Layout` applying the switch (`hard_ice_edge` in `Layout::with_biases`, no `broken_ice` when off) and `seed_output.rs` writing the level's value, which today hard-codes `true` (#2206, #2207, open).
+- **Hard edge before Phase A (now only with `hard_ice_edge`).** `crates/terrain/src/lib.rs` (~line 902) set `frozen = t < 0.5 && !open_water(wx, wz)`. The density fill puts `ICE` at `y = SEA_LEVEL - 1` when `frozen`, and `Generator::surface` does the same for a beach/stone-patch water top. `t` is the unquantised column temperature after the temperature biases.
 - **`open_water` hook exists.** `trait OpenWater` and `Biases::open_water` (`lib.rs`, ~lines 165-210); `Layout::with_biases` (`crates/layout/src/region.rs`) builds the `Biases`. `Biases` derives `Default` ("none").
 - **Ice is one block.** `ice` is block id 7 in `data/blocks.toml` (opacity 3, `collision = "full"`, not `opaque_cube`); `crates/terrain/src/lib.rs` has `const ICE`. Places that compare against it: the snow pass and `decorate.rs:704` (`below == ICE`), the column scan at `lib.rs:553-554`, `crates/layout/src/derived.rs:61` (`frozen[i] = surface == Block::Ice`), and `tests_veg.rs` (~line 110, ~284).
 - **Habitats already follow the block.** `frozen` in `crates/layout/src/derived.rs` comes from the surface block, not T, so Phase B's "consumers follow the block" is mostly true already. `data/habitats.toml` has `frozen` first, then `warm_shallows`, `deep_water`, `rocky_shore`, `cold_open`, `temperate_open`. No `broken_ice` habitat exists.
@@ -92,7 +94,7 @@ Sea ice ends on a hard line. The sea surface at `y = SEA_LEVEL - 1` freezes exac
 1. **Cold side only.** Today's ice edge (T = 0.5) is the outer limit: nothing freezes that doesn't freeze now. The band is `[t_ice, 0.5)`; colder than `t_ice` is solid ice, inside the band the ice breaks up into floes and gaps.
 2. **Real floes, with a texture.** Not salt-and-pepper blocks. Inside the band the ice forms floes (clumped shapes with gaps of open water between them, e.g. option C's noise), and the floe ice uses its own textures: visible cracks, broken edges, pressure ridges, so it reads as broken pack ice up close and from above. This needs new art in `art/` (listed in `art/PROMPT.md`, drawn with the batch tools, project-own palette) and probably a new block (e.g. `floe_ice`) or texture variants of `ice` chosen per column; the reconciler should propose which. Cracks may vary per block (a few variants picked by a per-column hash) so the pattern doesn't tile visibly.
 3. **New `broken_ice` habitat** for water columns inside the band (open gaps and under floes), separate from `frozen`.
-4. **Levels can turn it off.** A key in the level file's `[climate]` table disables the band (hard edge at 0.5, as today). Default to be proposed by the reconciler.
+4. **Levels can turn it off.** A key in the level file's `[climate]` table disables the band (hard edge at 0.5, as today). The key is `sea_ice_band` (bool), default `true` when absent, so level files without it keep working. With the switch off there is no band and so no `broken_ice` habitat: every water column classifies as it does today. (Decided in #2111 and #2112.)
 5. **On everywhere by default.** The terrain crate's default (`Biases::default()`, no level) uses the band too; it is not opt-in from the game. The hard-edge sea-ice asserts in `crates/terrain/src/tests_veg.rs` change in Phase A to allow the band. A level can still turn it off (answer 4).
 
 These change the phases: Phase A also covers the floe block/texture art, and Phase B adds the `broken_ice` habitat and the level switch.
@@ -113,9 +115,3 @@ These change the phases: Phase A also covers the floe block/texture art, and Pha
 2. **Where the texture variant is chosen.**
    - A. Client-side, from a world-position hash (proposed): one block id, no terrain cost.
    - B. Terrain places `floe_ice_0..2` as separate blocks: the variant is world data, but it triples ids and every `== ICE` site.
-3. **`broken_ice` when the level switch is off.**
-   - A. No band, so no `broken_ice` (proposed).
-   - B. Keep the habitat over the same T range even with a hard edge.
-4. **Level key name and default.**
-   - A. `sea_ice_band` (bool), default `true` when absent (proposed).
-   - B. `hard_ice_edge`, default `false`; same meaning, inverted.

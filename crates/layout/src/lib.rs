@@ -39,6 +39,27 @@ pub enum DensityTerm {
         depth_below_sea: f64,
         clear_above: i32,
     },
+    /// Mainland on the right of the heading of the polyline `points` (world
+    /// x, z); see `CoastEval` for how the side is found. With `d` the
+    /// distance to the polyline and
+    /// `w = smoothstep(near, near + ramp, d) *
+    /// (1 - smoothstep(near + ramp + width, near + ramp + width + fade, d))`
+    /// the base height moves toward `SEA_LEVEL + height` by `w`. Columns on
+    /// the left, or within `near`, get `w = 0`. No density clamp.
+    ///
+    /// `near`, `ramp` and `height` vary with the arc length of the column's
+    /// nearest polyline point: a smooth interpolation between hashes of
+    /// `seed` at every `wobble_length` blocks, between their min and max.
+    Coast {
+        points: Vec<(f64, f64)>,
+        seed: u64,
+        near: (f64, f64),
+        ramp: (f64, f64),
+        height: (f64, f64),
+        width: f64,
+        fade: f64,
+        wobble_length: f64,
+    },
 }
 
 impl BaseHeightBias for DensityTerm {
@@ -57,6 +78,7 @@ impl BaseHeightBias for DensityTerm {
             DensityTerm::Channel { .. } => {
                 ChannelEval::new(self).map_or(0.0, |c| c.bias(x, z, base))
             }
+            DensityTerm::Coast { .. } => CoastEval::new(self).map_or(0.0, |c| c.bias(x, z, base)),
         }
     }
 }
@@ -270,7 +292,9 @@ pub use builder::{build_layout, default_v0_level};
 mod cache;
 pub use cache::{CacheChange, RegionCache};
 mod channel;
+mod coast;
 pub use channel::ChannelEval;
+pub use coast::CoastEval;
 mod corridor;
 pub use corridor::Corridor;
 mod derived;
@@ -337,12 +361,11 @@ mod search;
 pub use search::{search_seeds, Scored, SearchParams, SearchProgress, TermScores};
 mod scoring_extra;
 pub use scoring_extra::{extra_islands, ExtraIslands};
-#[cfg(feature = "toml-io")]
 mod sea_flora;
-#[cfg(feature = "toml-io")]
 pub use sea_flora::{SeaFlora, SeaFloraEntry, SeaFloraShape};
-#[cfg(feature = "toml-io")]
 mod sea_flora_pass;
+#[cfg(feature = "toml-io")]
+mod sea_flora_rules;
 mod structure;
 #[cfg(test)]
 mod structure_dir;
@@ -373,6 +396,8 @@ mod cache_tests;
 mod channel_tests;
 #[cfg(test)]
 mod climate_tests;
+#[cfg(test)]
+mod coast_tests;
 #[cfg(test)]
 mod corridor_tests;
 #[cfg(test)]

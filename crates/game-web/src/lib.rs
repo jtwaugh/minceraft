@@ -12,6 +12,7 @@ use game::events::GameEvent;
 use game::input::TickInput;
 use game::interactions::{Button, HeldThing};
 use game::items::{ItemInstance, Items};
+use game::messages::{drop_key, Messages};
 use game::sampler::Sampler;
 use game::scene::{raft_scene, RaftScene, FIELD_SIZE, FIELD_Y, SEA_MIN, SEA_SIZE};
 use game::walk::Walker;
@@ -194,6 +195,26 @@ impl Scene {
         self.0.helm.to_vec()
     }
 
+    /// World x, y and z of the raft's first counter at the rest pose, or
+    /// nothing when it has none.
+    #[wasm_bindgen(getter)]
+    pub fn counter(&self) -> Vec<i32> {
+        let scene = &self.0;
+        let id = Block::Counter as u8;
+        scene
+            .cells
+            .iter()
+            .find(|c| {
+                let i = scene.raft.index(
+                    (c[0] - scene.raft.x0) as u32,
+                    c[1] as u32,
+                    (c[2] - scene.raft.z0) as u32,
+                );
+                scene.raft.blocks[i] == id
+            })
+            .map_or_else(Vec::new, |c| c.to_vec())
+    }
+
     /// Sea floor and water, in `generate_region_decorated` layout.
     pub fn sea_blocks(&self) -> Vec<u8> {
         self.0.sea.blocks.clone()
@@ -249,6 +270,20 @@ fn describe_event(e: &GameEvent) -> String {
         } => {
             format!("entity_killed entity={entity} kind={kind} attacker={attacker}")
         }
+        GameEvent::FishCaught {
+            player,
+            species,
+            item,
+            method,
+        } => {
+            format!("fish_caught player={player} species={species} item={item} method={method}")
+        }
+        GameEvent::FishBite { player, species } => {
+            format!("fish_bite player={player} species={species}")
+        }
+        GameEvent::FishEscaped { player, species } => {
+            format!("fish_escaped player={player} species={species}")
+        }
         GameEvent::ItemDropped {
             item,
             position,
@@ -261,6 +296,19 @@ fn describe_event(e: &GameEvent) -> String {
         }
         GameEvent::ItemPickedUp { item, player } => {
             format!("item_picked_up item={item} player={player}")
+        }
+        GameEvent::ItemPutDown { item, target } => {
+            format!("item_put_down item={item} target={target}")
+        }
+        GameEvent::ItemStored { item, chest, slot } => {
+            format!("item_stored item={item} chest={} slot={slot}", pos(chest))
+        }
+        GameEvent::ChestRestocked { chest, items } => {
+            format!(
+                "chest_restocked chest={} items={}",
+                pos(chest),
+                items.join(",")
+            )
         }
         GameEvent::BlockTilled { position, from, to } => {
             format!(
@@ -293,6 +341,15 @@ fn describe_event(e: &GameEvent) -> String {
                 "player_respawned position={}",
                 position.map(|c| c.to_string()).join(",")
             )
+        }
+        GameEvent::LineCast { player, position } => {
+            format!("line_cast player={player} position={}", pos(position))
+        }
+        GameEvent::LineReeled { player, caught } => {
+            format!("line_reeled player={player} caught={caught}")
+        }
+        GameEvent::ActionRefused { action, reason } => {
+            format!("action_refused action={action} reason={}", reason.name())
         }
     }
 }
@@ -425,6 +482,51 @@ impl Walk {
     /// Whole seconds left in the day phase.
     pub fn phase_seconds_left(&self) -> u32 {
         self.0.phase().1
+    }
+
+    /// Time of day now, in 0..1 (0 is midnight), with any offset or freeze.
+    pub fn time_of_day(&self) -> f64 {
+        self.0.time_of_day()
+    }
+
+    /// Whether the clock is frozen (`time freeze`).
+    pub fn day_frozen(&self) -> bool {
+        self.0.day_frozen()
+    }
+
+    /// Scene brightness now, in 0..1.
+    pub fn daylight(&self) -> f64 {
+        self.0.daylight()
+    }
+
+    /// Unit vector toward the sun now, `[x, y, z]`.
+    pub fn sun_dir(&self) -> Vec<f64> {
+        self.0.sun_dir().to_vec()
+    }
+
+    /// Ticks in one day.
+    pub fn day_ticks(&self) -> f64 {
+        self.0.day().day_ticks() as f64
+    }
+
+    /// Unit vector toward the sun at time of day `t`, wrapped into 0..1.
+    pub fn sun_dir_at(&self, t: f64) -> Vec<f64> {
+        self.0.day().sun_dir(t.rem_euclid(1.0)).to_vec()
+    }
+
+    /// Scene brightness at time of day `t`, wrapped into 0..1.
+    pub fn daylight_at(&self, t: f64) -> f64 {
+        self.0.day().daylight(t.rem_euclid(1.0))
+    }
+
+    /// Sky base colour at full night, `[r, g, b]`.
+    pub fn night_sky(&self) -> Vec<u8> {
+        self.0.day().night_sky().to_vec()
+    }
+
+    /// Sky base colour at dawn and dusk, `[r, g, b]`.
+    pub fn dusk_sky(&self) -> Vec<u8> {
+        self.0.day().dusk_sky().to_vec()
     }
 
     /// Whether the player is sprinting.
@@ -618,6 +720,78 @@ impl Walk {
         self.0.animals().iter().map(|e| e.species.clone()).collect()
     }
 
+    /// Put a fish of `species` at `(x, y, z)` heading `heading` degrees;
+    /// returns its entity id, or -1 for an unknown species.
+    pub fn spawn_fish(&mut self, species: &str, x: f64, y: f64, z: f64, heading: f64) -> i32 {
+        self.0
+            .spawn_fish(species, [x, y, z], heading)
+            .map_or(-1, |id| id as i32)
+    }
+
+    /// Set what is left of today's fish stock (for tests and tools).
+    pub fn set_fish_stock(&mut self, stock: u32) {
+        self.0.set_fish_stock(stock);
+    }
+
+    /// The fish in id order, seven numbers each: `id, x, y, z, heading, w,
+    /// h`. `(x, y, z)` is the centre of the bottom face, `heading` is in
+    /// degrees, and `w` and `h` are the box width and height. Species names
+    /// are in [`Walk::fish_species`], in the same order.
+    pub fn fish(&self) -> Vec<f64> {
+        self.0
+            .fish()
+            .iter()
+            .flat_map(|f| {
+                [
+                    f.id as f64,
+                    f.pos[0],
+                    f.pos[1],
+                    f.pos[2],
+                    f.heading,
+                    f.box_size[0],
+                    f.box_size[1],
+                ]
+            })
+            .collect()
+    }
+
+    /// The species of each fish in [`Walk::fish`], in the same order.
+    pub fn fish_species(&self) -> Vec<String> {
+        self.0.fish().iter().map(|f| f.species.clone()).collect()
+    }
+
+    /// One number per fish in [`Walk::fish`], in the same order: 1 if the
+    /// fish is swimming to the bobber (it has a lure point), else 0.
+    pub fn fish_lured(&self) -> Vec<f64> {
+        self.0
+            .fish()
+            .iter()
+            .map(|f| f64::from(f.lure.is_some()))
+            .collect()
+    }
+
+    /// The fishing bobber: empty with no line out, else five numbers,
+    /// `state, dipping, x, y, z`. `state` is 0 flying, 1 floating, 2
+    /// resting; `dipping` is 1 while a bite is on the line (a fish has
+    /// bitten); `(x, y, z)` is the centre of the bobber.
+    pub fn bobber(&self) -> Vec<f64> {
+        use game::bobber::BobberState;
+        self.0.bobber().map_or_else(Vec::new, |b| {
+            let state = match b.state() {
+                BobberState::Flying => 0.0,
+                BobberState::Floating => 1.0,
+                BobberState::Resting => 2.0,
+            };
+            let [x, y, z] = b.pos();
+            vec![state, f64::from(u8::from(b.dipping())), x, y, z]
+        })
+    }
+
+    /// The rod tip `alpha` (0..1) between the last two ticks: `x, y, z`.
+    pub fn rod_tip(&self, alpha: f64) -> Vec<f64> {
+        self.0.rod_tip(alpha).to_vec()
+    }
+
     /// The loose items, five numbers each: `id, x, y, z, box_size`.
     /// `(x, y, z)` is the centre of the item's box and `box_size` is its
     /// edge length. Item names are in [`Walk::item_names`], in the same
@@ -634,6 +808,57 @@ impl Walk {
     /// The name of each item in [`Walk::items`], in the same order.
     pub fn item_names(&self) -> Vec<String> {
         self.0.items().iter().map(|e| e.item.item.clone()).collect()
+    }
+
+    /// The occupied raft stations, three numbers each: the raft-local cell
+    /// `x, y, z`. Item names are in [`Walk::station_item_names`], in the same
+    /// order.
+    pub fn station_cells(&self) -> Vec<i32> {
+        self.0
+            .station_items()
+            .into_iter()
+            .flat_map(|(c, _)| c)
+            .collect()
+    }
+
+    /// The item on each station in [`Walk::station_cells`], in the same order.
+    pub fn station_item_names(&self) -> Vec<String> {
+        self.0.station_items().into_iter().map(|(_, i)| i).collect()
+    }
+
+    /// The occupied chest slots, three numbers each: the chest's raft-local
+    /// cell `x, y, z`. Item names are in [`Walk::chest_item_names`], in the
+    /// same order.
+    pub fn chest_cells(&self) -> Vec<i32> {
+        self.0
+            .chest_items()
+            .into_iter()
+            .flat_map(|(c, _)| c)
+            .collect()
+    }
+
+    /// The item in each slot in [`Walk::chest_cells`], in the same order.
+    pub fn chest_item_names(&self) -> Vec<String> {
+        self.0.chest_items().into_iter().map(|(_, i)| i).collect()
+    }
+
+    /// Whether a full chest refused a deposit within the last few ticks.
+    pub fn chest_refused(&self) -> bool {
+        self.0.chest_refused()
+    }
+
+    /// What the last chest restock could not fit: chest cell `x,y,z` and count,
+    /// four numbers per entry; item names are in [`Walk::restock_lost_items`].
+    pub fn restock_lost_cells(&self) -> Vec<i32> {
+        let lost = self.0.restock_lost();
+        lost.iter()
+            .flat_map(|(c, _, n)| [c[0], c[1], c[2], *n as i32])
+            .collect()
+    }
+
+    /// The item of each entry in [`Walk::restock_lost_cells`].
+    pub fn restock_lost_items(&self) -> Vec<String> {
+        self.0.restock_lost().into_iter().map(|l| l.1).collect()
     }
 
     /// How many loose items lie in the world.
@@ -702,6 +927,11 @@ impl Walk {
         self.0.player().pos.to_vec()
     }
 
+    /// The pinned wind vector `[dx, dz]`, empty when the wind is not pinned.
+    pub fn wind_pin(&self) -> Vec<f64> {
+        self.0.wind_pin().map(|v| v.to_vec()).unwrap_or_default()
+    }
+
     pub fn teleport(&mut self, x: f64, y: f64, z: f64) {
         self.0.teleport([x, y, z]);
     }
@@ -713,6 +943,50 @@ fn with_default_commands(mut walker: Walker) -> Result<Walk, JsError> {
     walker.set_commands(registry);
     walker.set_aliases(aliases);
     Ok(Walk(walker))
+}
+
+/// The wind function (`game::wind_field::Wind`) for one world seed, with the
+/// shipped `WindConfig`.
+#[wasm_bindgen]
+pub struct Wind(game::wind_field::Wind);
+
+#[wasm_bindgen]
+impl Wind {
+    #[wasm_bindgen(constructor)]
+    pub fn new(seed: u64) -> Result<Wind, JsError> {
+        let cfg = game::wind_config::WindConfig::default_from_data()
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        let rough = game::wind_roughness_config::RoughnessConfig::default_from_data()
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        Ok(Wind(game::wind_field::Wind::new(seed, cfg, &rough)))
+    }
+
+    /// `[dx, dz]` in blocks per second; `ticks` is `tick + alpha`.
+    pub fn at(&self, x: f64, z: f64, ticks: f64) -> Vec<f64> {
+        let (dx, dz) = self.0.at(x, z, ticks);
+        vec![dx, dz]
+    }
+
+    /// Surface roughness `R` in `[0, 1]` at `(x, z)`.
+    pub fn roughness(&self, x: f64, z: f64) -> f64 {
+        self.0.roughness_at(x, z)
+    }
+
+    /// Speed multiplier roughness gives the mean wind at the ground.
+    pub fn ground_multiplier(&self, x: f64, z: f64) -> f64 {
+        self.0.ground_multiplier(x, z)
+    }
+
+    /// `clamp(|wind| / speed_ceiling, 0, 1)` for a wind vector from `at`.
+    pub fn strength(&self, dx: f64, dz: f64) -> f64 {
+        self.0.strength(dx, dz)
+    }
+
+    /// Unit `[x, z]` direction of a wind vector, zero for zero wind.
+    pub fn direction(dx: f64, dz: f64) -> Vec<f64> {
+        let (x, z) = game::wind_field::direction(dx, dz);
+        vec![x, z]
+    }
 }
 
 #[cfg(test)]
@@ -731,6 +1005,96 @@ mod tests {
         let js = include_str!("../../../client/stream.js");
         let line = format!("export const REGION_SIZE = {};", layout::REGION_SIZE);
         assert!(js.contains(&line), "client/stream.js needs `{line}`");
+    }
+
+    #[test]
+    fn describes_action_refused() {
+        let e = GameEvent::ActionRefused {
+            action: "till".into(),
+            reason: game::events::Reason::NothingHere,
+        };
+        assert_eq!(
+            describe_event(&e),
+            "action_refused action=till reason=nothing_here"
+        );
+    }
+
+    #[test]
+    fn message_templates_carry_text_timing_and_drop_key() {
+        let m = message_templates().unwrap_or_else(|_| panic!());
+        let names = m.reason_names();
+        let i = names.iter().position(|n| n == "hands_full").unwrap();
+        assert_eq!(m.reason_texts()[i], "Hands full: drop with {drop_key}");
+        assert_eq!(m.drop_key(), "Q");
+        assert_eq!((m.hold_ticks(), m.fade_ticks()), (30, 10));
+        assert_eq!(m.event_names().len(), m.event_texts().len());
+    }
+
+    #[test]
+    fn describes_fish_bite() {
+        let e = GameEvent::FishBite {
+            player: "player".into(),
+            species: "mackerel".into(),
+        };
+        assert_eq!(
+            describe_event(&e),
+            "fish_bite player=player species=mackerel"
+        );
+    }
+
+    #[test]
+    fn describes_fish_escaped_and_rod_catch() {
+        let e = GameEvent::FishEscaped {
+            player: "player".into(),
+            species: "mackerel".into(),
+        };
+        assert_eq!(
+            describe_event(&e),
+            "fish_escaped player=player species=mackerel"
+        );
+        let e = GameEvent::LineReeled {
+            player: "player".into(),
+            caught: true,
+        };
+        assert_eq!(describe_event(&e), "line_reeled player=player caught=true");
+    }
+
+    #[test]
+    fn describes_fish_caught() {
+        let e = GameEvent::FishCaught {
+            player: "player".into(),
+            species: "mackerel".into(),
+            item: "raw_mackerel".into(),
+            method: "sword".into(),
+        };
+        assert_eq!(
+            describe_event(&e),
+            "fish_caught player=player species=mackerel item=raw_mackerel method=sword"
+        );
+    }
+
+    #[test]
+    fn wind_roughness_exports_match_the_game_crate() {
+        let seed = 12345;
+        let pts = [
+            (0.0, 0.0),
+            (37.5, -120.25),
+            (-900.0, 410.0),
+            (5000.0, 5000.0),
+        ];
+        let cfg = game::wind_config::WindConfig::default_from_data().unwrap();
+        let rough = game::wind_roughness_config::RoughnessConfig::default_from_data().unwrap();
+        let reference = game::wind_field::Wind::new(seed, cfg, &rough);
+        let w = Wind::new(seed).unwrap_or_else(|_| panic!());
+        // Cold cache here, in reverse order, then again warm.
+        for _ in 0..2 {
+            for &(x, z) in pts.iter().rev() {
+                let r = w.roughness(x, z);
+                assert!((0.0..=1.0).contains(&r));
+                assert_eq!(r, reference.roughness_at(x, z));
+                assert_eq!(w.ground_multiplier(x, z), reference.ground_multiplier(x, z));
+            }
+        }
     }
 
     fn walk() -> Walk {
@@ -752,6 +1116,107 @@ mod tests {
         );
         assert_eq!(w.item_names(), vec!["stick", "wheat"]);
         assert_eq!(w.loose_items(), 2);
+    }
+
+    #[test]
+    fn fish_rows_match_the_walker_and_unknown_species_is_refused() {
+        let mut w = walk();
+        assert!(w.fish().is_empty() && w.fish_species().is_empty());
+        assert_eq!(w.spawn_fish("no_such_fish", 0.0, 0.0, 0.0, 0.0), -1);
+        let species = w.0.fish().bodies().bodies[0].species.clone();
+        let a = w.spawn_fish(&species, 1.5, 6.0, 2.5, 90.0);
+        let b = w.spawn_fish(&species, -3.0, 7.0, 4.0, 10.0);
+        assert!(a >= 0 && b > a);
+        let rows = w.fish();
+        assert_eq!(rows.len(), 14);
+        assert_eq!(w.fish_species(), vec![species.clone(), species]);
+        for (row, f) in rows.chunks(7).zip(w.0.fish().iter()) {
+            let [bw, bh] = f.box_size;
+            assert_eq!(
+                row,
+                [f.id as f64, f.pos[0], f.pos[1], f.pos[2], f.heading, bw, bh]
+            );
+        }
+        assert_eq!(rows[..5], [a as f64, 1.5, 6.0, 2.5, 90.0]);
+        assert_eq!(rows[7], b as f64);
+    }
+
+    #[test]
+    fn fish_lured_is_one_only_for_a_fish_with_a_lure() {
+        let mut w = walk();
+        assert!(w.fish_lured().is_empty());
+        let species = w.0.fish().bodies().bodies[0].species.clone();
+        let a = w.spawn_fish(&species, 1.5, 6.0, 2.5, 0.0);
+        let b = w.spawn_fish(&species, -3.0, 7.0, 4.0, 0.0);
+        assert_eq!(w.fish_lured(), vec![0.0, 0.0]);
+        w.0.lure_fish(b as _, [0.0, 6.0, 0.0]);
+        assert_eq!(w.fish_lured(), vec![0.0, 1.0]);
+        w.0.lure_fish(a as _, [0.0, 6.0, 0.0]);
+        assert_eq!(w.fish_lured(), vec![1.0, 1.0]);
+    }
+
+    #[test]
+    fn bobber_rows_are_empty_without_a_line_and_the_rod_tip_is_near_the_eye() {
+        let w = walk();
+        assert!(w.bobber().is_empty());
+        let (eye, tip) = (w.0.eye(1.0), w.rod_tip(1.0));
+        assert_eq!(tip.len(), 3);
+        let d = (0..3)
+            .map(|i| (tip[i] - eye[i]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        assert!(d > 0.1 && d < 2.0, "{d}");
+    }
+
+    #[test]
+    fn wind_pin_is_empty_until_pinned() {
+        let mut w = walk();
+        assert!(w.wind_pin().is_empty());
+        w.0.set_wind_pin(Some([1.5, -2.0]));
+        assert_eq!(w.wind_pin(), vec![1.5, -2.0]);
+        w.0.set_wind_pin(None);
+        assert!(w.wind_pin().is_empty());
+    }
+
+    #[test]
+    fn day_exports_match_the_walker_after_a_time_set() {
+        let mut w = walk();
+        for f in [0.0, 0.3, 0.75] {
+            w.0.set_time_of_day(f);
+            assert_eq!(w.time_of_day(), w.0.time_of_day());
+            assert!((w.time_of_day() - f).abs() < 1e-3);
+            assert_eq!(w.daylight(), w.0.daylight());
+            assert!((0.0..=1.0).contains(&w.daylight()));
+            assert_eq!(w.sun_dir(), w.0.sun_dir().to_vec());
+            let len: f64 = w.sun_dir().iter().map(|c| c * c).sum::<f64>().sqrt();
+            assert!((len - 1.0).abs() < 1e-9);
+        }
+        w.0.set_day_frozen(true);
+        let held = w.time_of_day();
+        w.0.tick(&TickInput::default());
+        assert_eq!(w.time_of_day(), held);
+    }
+
+    #[test]
+    fn sky_exports_match_the_clock() {
+        let w = walk();
+        assert_eq!(w.night_sky(), w.0.day().night_sky().to_vec());
+        assert_eq!(w.dusk_sky(), w.0.day().dusk_sky().to_vec());
+    }
+
+    #[test]
+    fn day_at_exports_match_the_clock_and_wrap() {
+        let mut w = walk();
+        assert_eq!(w.day_ticks(), w.0.day().day_ticks() as f64);
+        for f in [0.0, 0.3, 0.75] {
+            w.0.set_time_of_day(f);
+            assert_eq!(w.sun_dir_at(w.time_of_day()), w.sun_dir());
+            assert_eq!(w.daylight_at(w.time_of_day()), w.daylight());
+        }
+        for (t, wrapped) in [(-0.75, 0.25), (1.5, 0.5), (2.0, 0.0)] {
+            assert_eq!(w.daylight_at(t), w.daylight_at(wrapped));
+            assert_eq!(w.sun_dir_at(t), w.sun_dir_at(wrapped));
+        }
     }
 
     #[test]
@@ -972,6 +1437,63 @@ pub fn item_names() -> Vec<String> {
         .into_iter()
         .map(|d| d.name)
         .collect()
+}
+
+/// The HUD message strings and timing from `data/messages.toml`, with the
+/// drop key's label for `{drop_key}`. Names and texts are parallel arrays.
+#[wasm_bindgen]
+pub struct MessageTemplates {
+    messages: Messages,
+    drop_key: String,
+}
+
+#[wasm_bindgen]
+impl MessageTemplates {
+    /// Event names that get a message.
+    #[wasm_bindgen(getter)]
+    pub fn event_names(&self) -> Vec<String> {
+        self.messages.events.iter().map(|e| e.0.clone()).collect()
+    }
+    /// The template for each name in `event_names`.
+    #[wasm_bindgen(getter)]
+    pub fn event_texts(&self) -> Vec<String> {
+        self.messages.events.iter().map(|e| e.1.clone()).collect()
+    }
+    /// `action_refused` reason names.
+    #[wasm_bindgen(getter)]
+    pub fn reason_names(&self) -> Vec<String> {
+        self.messages.reasons.iter().map(|e| e.0.clone()).collect()
+    }
+    /// The template for each name in `reason_names`.
+    #[wasm_bindgen(getter)]
+    pub fn reason_texts(&self) -> Vec<String> {
+        self.messages.reasons.iter().map(|e| e.1.clone()).collect()
+    }
+    /// Ticks a message shows at full strength.
+    #[wasm_bindgen(getter)]
+    pub fn hold_ticks(&self) -> u32 {
+        self.messages.hold_ticks
+    }
+    /// Ticks it then takes to fade out.
+    #[wasm_bindgen(getter)]
+    pub fn fade_ticks(&self) -> u32 {
+        self.messages.fade_ticks
+    }
+    /// Label of the drop key (`data/input.toml`), e.g. `Q`.
+    #[wasm_bindgen(getter)]
+    pub fn drop_key(&self) -> String {
+        self.drop_key.clone()
+    }
+}
+
+/// The shipped message templates (`data/messages.toml`).
+#[wasm_bindgen]
+pub fn message_templates() -> Result<MessageTemplates, JsError> {
+    let bindings = Bindings::default_from_data().map_err(|e| JsError::new(&e.to_string()))?;
+    Ok(MessageTemplates {
+        messages: Messages::default_messages(),
+        drop_key: drop_key(&bindings),
+    })
 }
 
 /// Animal species names from `data/animals.toml`, sorted.

@@ -407,7 +407,120 @@ pub fn default_registry() -> Result<Registry<Walker>, RegistryError> {
         resume_command(),
         step_command(),
         respawn_command(),
+        time_command(),
+        wind_command(),
     ])
+}
+
+/// `time`, `time set <fraction>`, `time freeze`, `time resume`
+/// (docs/design/day-night-cycle.md Phase A). Not a cheat, like `pause`: the
+/// clock gives no advantage, and the cheat flag is per command so it could not
+/// tell `time` (a read) from `time set`.
+pub fn time_command() -> Command<Walker> {
+    Command {
+        name: "time",
+        aliases: &[],
+        args: &[
+            ArgSpec {
+                name: "action",
+                kind: ArgKind::Word,
+                optional: true,
+            },
+            ArgSpec {
+                name: "fraction",
+                kind: ArgKind::Word,
+                optional: true,
+            },
+        ],
+        help: "show the time of day; time set <0..1>, time freeze, time resume",
+        states: ALL_STATES,
+        cheat: false,
+        handler: time,
+    }
+}
+
+fn time(ctx: &mut Ctx<'_, Walker>, args: &[Arg]) -> Result<Vec<String>, String> {
+    let word = |i: usize| match args.get(i) {
+        Some(Arg::Word(w)) => Some(w.as_str()),
+        _ => None,
+    };
+    match (word(0), word(1)) {
+        (None, _) => {
+            let frozen = if ctx.world.day_frozen() {
+                " (frozen)"
+            } else {
+                ""
+            };
+            Ok(vec![format!("time {:.3}{frozen}", ctx.world.time_of_day())])
+        }
+        (Some("set"), Some(v)) => {
+            let f: f64 = v.parse().map_err(|_| format!("{v} is not a number"))?;
+            if !(0.0..=1.0).contains(&f) {
+                return Err(format!("{v} is outside 0 to 1"));
+            }
+            ctx.world.set_time_of_day(f);
+            Ok(vec![format!("time set to {:.3}", ctx.world.time_of_day())])
+        }
+        (Some("set"), None) => Err("usage: time set <fraction>".into()),
+        (Some("freeze"), None) => {
+            ctx.world.set_day_frozen(true);
+            Ok(vec!["time frozen".into()])
+        }
+        (Some("resume"), None) => {
+            ctx.world.set_day_frozen(false);
+            Ok(vec!["time running".into()])
+        }
+        _ => Err("usage: time [set <fraction> | freeze | resume]".into()),
+    }
+}
+
+/// `wind`, `wind pin <dx> <dz>`, `wind unpin` (docs/design/wind.md Phase B).
+/// Not a cheat, like `time`. The pin is set only here so replays record it.
+pub fn wind_command() -> Command<Walker> {
+    const fn word(name: &'static str) -> ArgSpec {
+        ArgSpec {
+            name,
+            kind: ArgKind::Word,
+            optional: true,
+        }
+    }
+    const ARGS: [ArgSpec; 3] = [word("action"), word("dx"), word("dz")];
+    Command {
+        name: "wind",
+        aliases: &[],
+        args: &ARGS,
+        help: "show the wind; wind pin <dx> <dz>, wind unpin",
+        states: ALL_STATES,
+        cheat: false,
+        handler: wind,
+    }
+}
+
+fn wind(ctx: &mut Ctx<'_, Walker>, args: &[Arg]) -> Result<Vec<String>, String> {
+    let word = |i: usize| match args.get(i) {
+        Some(Arg::Word(w)) => Some(w.as_str()),
+        _ => None,
+    };
+    let number = |v: &str| match v.parse::<f64>() {
+        Ok(f) if f.is_finite() => Ok(f),
+        _ => Err(format!("{v} is not a number")),
+    };
+    match (word(0), word(1), word(2)) {
+        (None, _, _) => Ok(vec![match ctx.world.wind_pin() {
+            Some([dx, dz]) => format!("wind pinned to ({dx}, {dz})"),
+            None => "wind free".into(),
+        }]),
+        (Some("pin"), Some(x), Some(z)) => {
+            let (dx, dz) = (number(x)?, number(z)?);
+            ctx.world.set_wind_pin(Some([dx, dz]));
+            Ok(vec![format!("wind pinned to ({dx}, {dz})")])
+        }
+        (Some("unpin"), None, None) => {
+            ctx.world.set_wind_pin(None);
+            Ok(vec!["wind free".into()])
+        }
+        _ => Err("usage: wind [pin <dx> <dz> | unpin]".into()),
+    }
 }
 
 /// `respawn`: after dying, return to the start spawn with full health
@@ -969,14 +1082,60 @@ mod default_registry_tests {
     use super::*;
 
     #[test]
-    fn default_registry_has_exactly_the_nine_commands() {
+    fn default_registry_has_exactly_the_eleven_commands() {
         let reg = default_registry().unwrap();
         let names: Vec<&str> = reg.iter().map(|c| c.name).collect();
         assert_eq!(
             names,
-            vec!["help", "give", "spawn", "clear", "tp", "pause", "resume", "step", "respawn"]
+            vec![
+                "help", "give", "spawn", "clear", "tp", "pause", "resume", "step", "respawn",
+                "time", "wind"
+            ]
         );
         assert!(!reg.get("help").unwrap().cheat);
+    }
+}
+
+#[cfg(test)]
+mod wind_tests {
+    use super::*;
+    use crate::input::TickInput;
+
+    fn run(w: &mut Walker, line: &str) -> Vec<String> {
+        w.submit_command(line);
+        w.tick(&TickInput::default());
+        w.drain_command_output()
+    }
+
+    #[test]
+    fn wind_reports_pins_and_unpins() {
+        let mut w = Walker::new([0.5, 5.0, 0.5]).unwrap();
+        w.set_commands(Registry::new(vec![wind_command()]).unwrap());
+        assert_eq!(run(&mut w, "wind"), vec!["wind free"]);
+        assert_eq!(run(&mut w, "wind pin 3 -4"), vec!["wind pinned to (3, -4)"]);
+        assert_eq!(w.wind_pin(), Some([3.0, -4.0]));
+        assert_eq!(run(&mut w, "wind"), vec!["wind pinned to (3, -4)"]);
+        assert_eq!(run(&mut w, "wind unpin"), vec!["wind free"]);
+        assert_eq!(w.wind_pin(), None);
+        assert!(!w.cheated());
+    }
+
+    #[test]
+    fn bad_arguments_leave_the_pin_unchanged() {
+        let mut w = Walker::new([0.5, 5.0, 0.5]).unwrap();
+        w.set_commands(Registry::new(vec![wind_command()]).unwrap());
+        run(&mut w, "wind pin 1 2");
+        for bad in [
+            "wind pin x 1",
+            "wind pin 1 NaN",
+            "wind pin inf 1",
+            "wind pin 1",
+            "wind spin",
+        ] {
+            let out = run(&mut w, bad);
+            assert_eq!(out.len(), 1, "{bad}");
+            assert_eq!(w.wind_pin(), Some([1.0, 2.0]), "{bad}");
+        }
     }
 }
 
@@ -1166,12 +1325,10 @@ mod give_tests {
         let mut w = walker();
         run(&mut w, &["give tool hoe"]);
         let s = w.player_state();
-        assert_eq!(s.tool_belt[3], tool("hoe"));
-        assert_eq!(s.selected, 3);
+        assert_eq!(s.tool_belt[3], tool("fishing_rod"));
+        assert_eq!(s.tool_belt[4], tool("hoe"));
+        assert_eq!(s.selected, 4);
         assert_eq!(s.tool_belt[0], None, "slot 0 stays the empty hand");
-        run(&mut w, &["give tool sword"]);
-        assert_eq!(w.player_state().tool_belt[4], tool("sword"));
-        assert_eq!(w.player_state().selected, 4);
         assert!(w.cheated());
     }
 
@@ -1198,7 +1355,7 @@ mod give_tests {
     #[test]
     fn give_tool_with_full_belt_drops_item_named_after_tool() {
         let mut w = walker();
-        run(&mut w, &["give tool hoe", "give tool hoe"]);
+        run(&mut w, &["give tool hoe"]);
         let before = w.player_state().clone();
         let out = run(&mut w, &["give tool sword"]);
         assert!(out[0].contains("belt full"));
@@ -1260,7 +1417,7 @@ mod tp_tests {
         assert_eq!((p.pos[0], p.pos[2]), (700.5, -299.5));
         let top = (0..terrain::HEIGHT as i32)
             .rev()
-            .find(|&y| w.block_at(700, y, -300) != terrain::Block::Air)
+            .find(|&y| w.block_at(700, y, -300).info().collision != terrain::Collision::None)
             .unwrap();
         // One tick of gravity at most separates it from the surface.
         assert!((p.pos[1] - (top as f64 + 1.0)).abs() < 0.5, "{p:?} {top}");
@@ -1408,5 +1565,77 @@ mod respawn_tests {
             .iter()
             .any(|e| matches!(e, GameEvent::PlayerRespawned { .. })));
         assert!(!w.cheated());
+    }
+}
+
+#[cfg(test)]
+mod time_tests {
+    use super::*;
+    use crate::input::TickInput;
+
+    fn walker() -> Walker {
+        let mut w = Walker::new([0.5, 5.0, 0.5]).unwrap();
+        w.set_commands(default_registry().unwrap());
+        w
+    }
+
+    fn run(w: &mut Walker, line: &str) -> Vec<String> {
+        w.submit_command(line);
+        w.tick(&TickInput::default());
+        w.drain_command_output()
+    }
+
+    #[test]
+    fn show_and_set() {
+        let mut w = walker();
+        assert_eq!(run(&mut w, "time set 0.5"), vec!["time set to 0.500"]);
+        assert_eq!(run(&mut w, "time")[0], "time 0.500");
+        assert!(!w.cheated());
+    }
+
+    #[test]
+    fn bad_arguments_change_nothing() {
+        let mut w = walker();
+        run(&mut w, "time set 0.25");
+        run(&mut w, "time freeze");
+        for line in [
+            "time set 1.5",
+            "time set -0.1",
+            "time set abc",
+            "time set",
+            "time nope",
+        ] {
+            let out = run(&mut w, line);
+            assert_eq!(out.len(), 1, "{line}");
+            assert!(!out[0].starts_with("time "), "{line}: {out:?}");
+        }
+        assert!((w.time_of_day() - 0.25).abs() < 1e-3);
+        assert!(w.day_frozen());
+    }
+
+    #[test]
+    fn freeze_holds_and_resume_runs() {
+        let mut w = walker();
+        run(&mut w, "time set 0.5");
+        assert_eq!(run(&mut w, "time freeze"), vec!["time frozen"]);
+        assert_eq!(run(&mut w, "time freeze"), vec!["time frozen"]);
+        let held = w.time_of_day();
+        for _ in 0..20 {
+            w.tick(&TickInput::default());
+        }
+        assert_eq!(w.time_of_day(), held);
+        assert!(run(&mut w, "time")[0].ends_with("(frozen)"));
+        assert_eq!(run(&mut w, "time resume"), vec!["time running"]);
+        assert_eq!(run(&mut w, "time resume"), vec!["time running"]);
+        for _ in 0..20 {
+            w.tick(&TickInput::default());
+        }
+        assert_ne!(w.time_of_day(), held);
+    }
+
+    #[test]
+    fn help_lists_time() {
+        let mut w = walker();
+        assert!(run(&mut w, "help").iter().any(|l| l.contains("time")));
     }
 }

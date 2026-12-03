@@ -5,22 +5,24 @@ scope: game
 source: "#1725"
 superseded_by: ""
 phases:
-  A: todo
-  B: todo
+  A: done
+  B: done
 ---
 
 ## Current state
 
 Checked against `master` (f1c2f75).
 
-- **Constant sway** is in `client/sway.js`: `SWAY_AMPLITUDE` 0.08, `SWAY_SPEED` 1.6, `SWAY_WAVE` 0.45, `TRUNK_SWAY_AMPLITUDE`, `swayPhase(nowMs, reducedMotion)` (0 under reduced motion), `swayOffset(weight, x, z, phase, amplitude)` and `trunkLean`. The direction is baked into the `sin`/`cos` terms.
+- **Constant sway** is in `client/sway.js`: `SWAY_AMPLITUDE` 0.08, `SWAY_SPEED` 1.6, `SWAY_WAVE` 0.45, `TRUNK_SWAY_AMPLITUDE`, `swayPhase(nowMs, reducedMotion)` (0 under reduced motion), `swayOffset(weight, x, z, phase, wind, amplitude)` and `trunkLean`. Since Phase B the direction and strength come from the `wind` argument (with `SWAY_FLOOR`), no longer baked into the `sin`/`cos` terms.
 - **Shader mirror** is `swayGlsl` and the `program(cut)` vertex shader in `client/scene.js` (~lines 88-124), fed by one `swayPhase` uniform (~line 592). `trunkLean` is already mirrored for the opaque program, so tree trunk sway (`tree-trunk-sway.md`) has partly landed.
 - **Snow shake-off** is `spawnSnow` in `client/particles.js`; it calls `swayOffset(1, cx, cz, phase, 1)` and `scene.js` (~line 530) passes `swayPhase(now, false)` as `snow.phase` to `controller.frame`.
 - **Sim clock:** `crates/game/src/clock.rs` has the fixed 20 Hz tick (`TICKS_PER_SECOND`) and `Step { ticks, alpha }`. `Walker::sim_tick()` (`crates/game/src/walk.rs`) returns the tick count. `replay.rs` replays sims.
 - **Noise:** `crates/terrain/src/noise.rs` has `Simplex` (`Simplex::new(&mut Rng)`, `noise(x, y)`), and the game crate already depends on `terrain`. The sim PRNG is `crates/game/src/rng.rs`. `fish_spawner.rs` (`spawn_rng(seed, tick)`) is an existing pattern for deriving a deterministic stream from seed and tick.
 - **Wasm exports** for the game are in `crates/game-web/src/lib.rs` (`wasm_bindgen`); the client reaches them through `client/controller.js`.
 - **Data:** `data/*.toml` has no `data/wind.toml`. Game data files are read by the game crate with `toml` (see `data/player.toml`, `data/input.toml`).
-- **Not built:** no wind function, no fronts or gusts, no wind readout or pin command, no day cycle or weather. Climate output does not depend on any of this.
+- **Phase A done (plan #1940):** the wind function with fronts, gusts and direction wobble (`crates/game/src/wind_front.rs`, `wind_gust.rs`, `wind_field.rs`), `data/wind.toml` and the `game-web` `Wind` export are built, with tests for determinism, replay, range, calm and storm samples and unchanged climate. Closing PRs: #1978, #1981, #2052 (earlier tickets of plan #1853 built the fronts, `Wind` type and export).
+- **Phase B done (plan #2133):** sway, trunks and snow follow the per-frame wind (`client/windstate.js`, `client/sway.js`, `client/scene.js`, `client/particles.js`), the readout is `client/windreadout.js`, the pin lives in the Walker and is set by the `wind` console command (`crates/game/src/commands.rs`), and `client/test/scripts/wind.input` checks readout, pinned direction and reduced motion. Closing PRs: #2221 (ticket #2137); earlier tickets #2090-#2094, #2134-#2136 built the rest.
+- **Still not built:** no day cycle or weather in this doc's scope. Climate output does not depend on wind. Later layers on the same function (terrain shelter, channelling, roughness; `crates/game/src/wind_shelter.rs`, `wind_channel.rs`, `wind_roughness.rs`) belong to their own docs (`terrain-wind-shelter.md`, `biome-roughness-wind.md`).
 - Related docs: `tree-trunk-sway.md` (#1609), `biome-flora.md` (Phase C.5 introduced the sway), `debug-console.md` (command and alias tables in `data/commands.toml`).
 
 ## Reconciliation notes
@@ -31,13 +33,13 @@ Checked against `master` (f1c2f75).
 - **Determinism and floats.** The wind uses `f64` noise and `sin`/`cos`/`atan2` style maths in the sim crate. The requirement "same output on every platform" is only exact if no platform-dependent libm call is on the path; native tests and wasm can differ in the last bits for transcendental functions. Suggest using only `+ - * /`, `floor` and `sqrt` (which are exactly specified), rotating the gradient by swapping components rather than with trig, and testing wasm against native with a small tolerance (1e-9) for anything that has to use more. Rendering can tolerate tolerance; the sim only needs it if gameplay later reads wind (a later idea), at which point it should compare bits. See open question 1.
 - **Units.** The idea offers blocks per second or a unitless strength and direction. Suggest returning `(dx, dz)` in blocks per second from the game crate (the later gameplay ideas need that), and giving the client a derived `strength = clamp(|wind| / WIND_MAX, 0, 1)` and unit direction.
 - **Time input.** Tick is an integer from the sim (`sim_tick`), but sway renders every frame. The function takes time as `f64` ticks (tick plus `alpha`), so the client passes `tick + alpha` and the sim passes a whole tick. The tick-only determinism test then covers integer inputs. (Decided in #1732.)
-- **Gust coordinates that move with the wind.** Sampling gust noise at `p - w·t` needs the wind itself, which in turn comes from the front. Suggest using the front wind at the query position (one level, no recursion). Note this makes gust position drift without bound with time; at long play times `w·t` becomes large and f64 loses fine detail only after hours, which is acceptable, but wrap or cap if a profile shows otherwise.
+- **Gust coordinates that move with the wind.** Sampling gust noise at `p - w·t` needs the wind itself, which in turn comes from the front. Suggest using the front wind at the query position (one level, no recursion). Note this makes gust position drift without bound with time; at long play times `w·t` becomes large and f64 loses fine detail only after hours, which is acceptable, but wrap or cap if a profile shows otherwise. Gust noise is pure advection: gust = `Simplex((p - w·t) / gust_size)`, with no separate change over time, so the advection test below stays exact. There is no `gust_time_scale`; it is not in `data/wind.toml` or its loader. (Decided in #1857.)
 - **Option A uniforms (one wind per frame).** The vertex shader has one `swayPhase` uniform and a fixed direction. Phase B must replace the baked direction by a direction uniform, an amplitude scale uniform and a spatial gust term; the `sway.js` JS mirror and `swayGlsl` must change together. The existing `plantfade.js` mirror-test pattern applies. Per-frame cost is trivial (one query at the player).
 - **Phase of the sway wave.** Today the phase is `time × SWAY_SPEED` and the offset is a sine in `x + 0.6 z`. With wind, the wave should travel along the wind direction, and the phase should be accumulated from wind speed integrated over time (not `speed × t`) or the sway visibly jumps when the speed changes. Integrate on the client per frame; this is a visual accumulator and need not be deterministic. Add a note in the test that the accumulator is continuous when the wind changes.
 - **Snow.** `spawnSnow` currently uses the squared sway at a cell. Suggest it take a gust-strength value from the same wind query (Phase B). `client/test/particles.test.mjs` already covers it.
 - **Trunk sway (#1609).** `trunkLean` and `TRUNK_SWAY_AMPLITUDE` exist. Phase B must drive them from the same wind (same uniforms), so no second wave remains.
 - **Reduced motion.** Already handled by `swayPhase`; Phase B must keep a zero result for it, and the wind readout may still show the real wind.
-- **Debug console.** A readout and a pin command are commands in `data/commands.toml` / `crates/game/src/commands.rs` (see `debug-console.md`). A pin is state the sim reads, so it must live in the sim (settable only through the command queue) so replays record it; see open question 2.
+- **Debug console.** A readout and a pin command are commands in `data/commands.toml` / `crates/game/src/commands.rs` (see `debug-console.md`). A pin is state the sim reads, so it must live in the sim (settable only through the command queue) so replays record it. The pin is built. (Decided in #2095.)
 - **Cost.** Four front samples (finite differences) plus the centre, and a gust sample or two per query: a handful of simplex calls. `[manual check]`, proposed measurable form: median frame time on a fixed flyover seed within 3% of before.
 - **Fronts "take minutes of play to pass".** `[manual check]`. Measurable form: a unit test that the pressure field sampled at a fixed point changes by less than 10% of its range over 10 s, and has moved by a full feature wavelength after `front_size / drift_speed` seconds, from the `data/wind.toml` values.
 - **"Gusts roll across a field in the wind direction".** `[manual check]`. Measurable form: the gust field's value at `p + w·dt` at time `t + dt` equals its value at `p` at `t` (advection test).
@@ -104,11 +106,8 @@ The author's suggested phases in section 3 are used as written; the header lists
 
 **Phase A.** The pure wind function. Covers: `data/wind.toml` (front size, drift, speed scale, gust scale and speed, floor and ceiling, wobble) read by the game crate; a `wind` module in `crates/game` with the wind-specific seed derivation, fronts (finite-difference gradient rotated 90°) and gusts advected by the local wind; a `game-web` export. Done when unit tests show: identical output for repeated queries and for a replayed run; the front field moves as the data says; gusts advect with the wind; speeds stay within the floor and ceiling, with both calm and stormy samples present for a fixed seed; climate output for a fixed seed is unchanged; and `./build.sh` succeeds with the `game-web` wasm size reported before and after.
 
-**Phase B.** Visible effects. Covers: a client mirror and per-frame query at the player (`tick + alpha`); the direction, strength and gust-phase uniforms replacing the fixed sway direction for plants, leaves and trunks in `client/sway.js` and `client/scene.js`, with a continuous phase accumulator; snow shake-off driven by gust strength in `client/particles.js`; reduced motion still zero; the console readout (and pin command, if open question 2 is decided for it). Done when the sway and particle tests pass, the client mirror matches the wasm values, and an input script checks the readout and, if pinned, that sway follows the pinned direction. Waits on Phase A and on open question 2 for the pin.
+**Phase B.** Visible effects. Covers: a client mirror and per-frame query at the player (`tick + alpha`); the direction, strength and gust-phase uniforms replacing the fixed sway direction for plants, leaves and trunks in `client/sway.js` and `client/scene.js`, with a continuous phase accumulator; snow shake-off driven by gust strength in `client/particles.js`; reduced motion still zero; the console readout and the pin command (the pin state lives in the sim, set through the command queue). Done when the sway and particle tests pass, the client mirror matches the wasm values, and an input script checks the readout and that, when pinned, sway follows the pinned direction. Waits on Phase A. (Decided in #2095.)
 
 ## Open questions
 
-2. **Where does the "pin wind" state live?**
-   - A. In the sim, set by a console command through the command queue, so replays record it.
-   - B. In the client only, a debug override of the uniforms; the sim wind is untouched.
-   - C. Skip the pin; keep only the readout.
+None open.

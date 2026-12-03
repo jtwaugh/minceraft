@@ -8,7 +8,7 @@ fn count_range(kind: PieceKind) -> (usize, usize) {
     match kind {
         PieceKind::Plaza => (3, 6),
         PieceKind::Dock => (1, 1),
-        PieceKind::Boardwalk => (2, 4),
+        PieceKind::Boardwalk | PieceKind::Landing => (2, 4),
         PieceKind::Building => (1, 3),
         PieceKind::Cap | PieceKind::Decor => (1, 1),
     }
@@ -20,7 +20,14 @@ fn templates_exist_and_have_a_kind() {
     for name in [
         "plaza_small",
         "plaza_wide",
+        "landing_small",
+        "landing_wide",
         "dock_straight",
+        "boardwalk_straight",
+        "boardwalk_corner",
+        "boardwalk_tee",
+        "boardwalk_cross",
+        "boardwalk_stepped",
         "work_market_stall",
         "work_boat_shed",
         "work_cooperage",

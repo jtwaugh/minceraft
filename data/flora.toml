@@ -9,12 +9,12 @@
 #                 highest grass with air above and leaves higher in the column) |
 #                 coast (sand at y coast_min_y to coast_max_y with water at its y or
 #                 one below, within coast_radius columns, square not circle)
-#   snow_stays    optional bool: a cross plant the snow pass leaves standing (no snow in its cell)
+#   snow_stays    optional bool: a cross, tall_cross or ground_cover plant the snow pass leaves standing (no snow in its cell)
 #   pad           ground is the water the pad floats on; land must lie within
 #                 pad_land_radius columns
 #   biomes        biome name -> chance per eligible column (0 to 1)
 #   niche         optional layer name -> [lo, hi], lo <= hi; layers: height_above_sea |
-#                 soil_depth | light | slope | sun_facing | hollow | edge | exposure | conifer. The response is 1
+#                 soil_depth | light | slope | sun_facing | hollow | edge | exposure | conifer | wetness. The response is 1
 #                 inside and falls to 0 over niche_margin_<layer> outside; the product
 #                 multiplies the biome chance. height_above_sea is ground y minus sea
 #                 level; soil_depth counts dirt and grass from the ground block down;
@@ -44,7 +44,15 @@
 #                 ground block) within tree_kind_radius (circle) of the column, whose
 #                 topmost leaf is spruce leaves: 1 all spruce (acidic ground), 0 all
 #                 oak or birch (richer ground). conifer_none, a neutral value, where
-#                 no leaf column is in reach.
+#                 no leaf column is in reach;
+#                 wetness is a 0 to 1 index of how likely water lies about: it is
+#                 wetness_slope_weight * (1 - slope / wetness_slope_ref) plus
+#                 wetness_hollow_weight * (-hollow / wetness_hollow_ref), each term
+#                 clamped to 0..1, the sum clamped to 0..1. Flat ground and hollows
+#                 score high, steep slopes and ridges low. Uses the slope and hollow
+#                 layers' reads only. Then wetness_bias[biome] (0 if absent) is added, and
+#                 up to wetness_water_weight * (1 - d / wetness_water_radius) for the
+#                 nearest water column at distance d; the sum is clamped to 0..1.
 
 [settings]
 patch_noise_salt = 7001
@@ -77,6 +85,19 @@ edge_radius = 8
 tree_kind_radius = 8
 # Value of the `conifer` layer where no leaf column lies within tree_kind_radius.
 conifer_none = 0.5
+# The `wetness` layer: slope (rise per block) and hollow (blocks) at which each
+# term reaches 0 and 1, and the weights of the two terms (not negative).
+wetness_slope_ref = 0.5
+wetness_hollow_ref = 4.0
+wetness_slope_weight = 0.4
+wetness_hollow_weight = 0.6
+# Columns searched (circle) for water by the `wetness` layer, and the most it adds
+# beside water. The radius must stay within READ_REACH and, with a tree's reach,
+# inside the decoration margin (a test checks it).
+wetness_water_radius = 6
+wetness_water_weight = 0.3
+# Per-biome amount added to `wetness` (biomes not listed add 0).
+wetness_bias = { Swampland = 0.3, Rainforest = 0.15, Desert = -0.3, Tundra = -0.1 }
 # Soft margins of the niche response, in each layer's own units.
 niche_margin_height_above_sea = 2.0
 niche_margin_soil_depth = 1.0
@@ -87,6 +108,7 @@ niche_margin_hollow = 1.0
 niche_margin_edge = 1.0
 niche_margin_exposure = 0.2
 niche_margin_conifer = 0.25
+niche_margin_wetness = 0.2
 
 [[flora]]
 name = "daisy"
@@ -127,16 +149,6 @@ tint = "grass"
 cluster_scale = 16.0
 salt = 4
 biomes = { Taiga = 0.060 }
-
-[[flora]]
-name = "berry_bush"
-block = "berry_bush"
-shape = "bush"
-ground = ["grass"]
-tint = "none"
-cluster_scale = 28.0
-salt = 5
-biomes = { Taiga = 0.012, Shrubland = 0.015 }
 
 [[flora]]
 name = "dry_grass"
@@ -311,3 +323,77 @@ requires = "coast"
 cluster_scale = 16.0
 salt = 22
 biomes = { Rainforest = 0.100, Swampland = 0.100, "Seasonal Forest" = 0.100, Forest = 0.100, Savanna = 0.100, Shrubland = 0.100, Desert = 0.100, Plains = 0.100 }
+
+# Lingonberry: dry conifer heath (swedish-summer-flora D.1). Evergreen, so it
+# stays under snow like frost_grass.
+[[flora]]
+name = "lingon"
+block = "lingon"
+shape = "ground_cover"
+ground = ["grass"]
+tint = "leaf"
+snow_stays = true
+cluster_scale = 16.0
+salt = 23
+biomes = { Taiga = 0.100, Shrubland = 0.060 }
+niche = { conifer = [0.5, 1.0], soil_depth = [0.0, 3.0], wetness = [0.0, 0.5] }
+
+# Bilberry: partly shaded, moist ground under conifers.
+[[flora]]
+name = "blabar"
+block = "blabar"
+shape = "ground_cover"
+ground = ["grass"]
+tint = "leaf"
+cluster_scale = 16.0
+salt = 24
+biomes = { Taiga = 0.100, Forest = 0.060 }
+niche = { conifer = [0.2, 1.0], light = [0.1, 0.8], wetness = [0.2, 0.8] }
+
+# Wild strawberry: sunny, medium-dry ground a few columns from the trees.
+[[flora]]
+name = "smultron"
+block = "smultron"
+shape = "cross"
+ground = ["grass"]
+tint = "none"
+cluster_scale = 14.0
+salt = 25
+biomes = { Forest = 0.030, Plains = 0.020, "Seasonal Forest" = 0.030 }
+niche = { edge = [1.0, 4.0], sun_facing = [0.4, 1.0], wetness = [0.0, 0.7] }
+
+# St John's wort: open, dry, sunny ground.
+[[flora]]
+name = "johannesort"
+block = "johannesort"
+shape = "cross"
+ground = ["grass"]
+tint = "none"
+cluster_scale = 14.0
+salt = 26
+biomes = { Plains = 0.020, Shrubland = 0.020 }
+niche = { light = [0.8, 1.0], sun_facing = [0.4, 1.0], wetness = [0.0, 0.4] }
+
+# Buttercup: open, moist meadow.
+[[flora]]
+name = "smorblomma"
+block = "smorblomma"
+shape = "cross"
+ground = ["grass"]
+tint = "none"
+cluster_scale = 14.0
+salt = 27
+biomes = { Plains = 0.150 }
+niche = { light = [0.8, 1.0], wetness = [0.65, 1.0] }
+
+# Wood cranesbill: partly shaded, moist ground.
+[[flora]]
+name = "midsommarblomster"
+block = "midsommarblomster"
+shape = "cross"
+ground = ["grass"]
+tint = "none"
+cluster_scale = 14.0
+salt = 28
+biomes = { Forest = 0.080, Plains = 0.060 }
+niche = { light = [0.3, 0.8], wetness = [0.65, 1.0] }

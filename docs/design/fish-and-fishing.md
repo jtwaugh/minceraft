@@ -6,15 +6,17 @@ source: "#1523"
 superseded_by: ""
 phases:
   A: done
-  B: todo
-  C: todo
-  D: todo
+  B: done
+  C: done
+  D: done
   E: todo
 ---
 
 ## Current state
 
-- **Phase B partly built (plan #1601).** `crates/game` has `fish_spawn_config.rs`, `fish_columns.rs`, `fish_entities.rs`, `fish_spawner.rs`, `fish_steer.rs` and `fish_world.rs`, tested headless by `crates/game/tests/fish_days.rs`. See the Phase B reconciliation note for what is missing.
+- **Phase D done (plans #2061 and #2224).** The rod, bobber, bite, reel and sword catches were built by plan #2061's tickets (#2062 to #2080); plan #2224 added the empty-stock rule (#2248), splash particles (#2247), the lured-fish export (#2246), wake particles (#2250), sprite drawing of both (#2253) and the input script (#2256). `client/particles.js` now has the `splash` and `fishing_wake` sprite particles. The older bullets saying no fish items, rod or particles exist predate this.
+- **Phase C done (plan #1905).** `Walker` owns and ticks a `FishWorld` (#1928), `game-web` exports fish rows and `spawn_fish` (#1939), `client/fishmodels.js` holds the fish box models and pose (#1925) with a tail swing tied to swim speed (#1949), `client/overlay.js` reads fish and the DSL has fish expectations with `client/test/scripts/fish.input` (#1986), and `client/scene.js` draws them (#2039). Fish are drawn before the blended water pass.
+- **Phase B done (plan #1833).** `crates/game` has `fish_spawn_config.rs`, `fish_columns.rs`, `fish_entities.rs`, `fish_spawner.rs`, `fish_steer.rs` and `fish_world.rs`, tested headless by `crates/game/tests/fish_days.rs` (plan #1601: #1663, #1665, #1666, #1668, #1675, #1677; stock reset on entering gathering: #1841). `FishWorld` is still called only from tests, not the game tick; Phases C and D wire it when a consumer exists.
 - **Phase A done (plan #1534).** `data/fish.toml` ships mackerel, salmon and tuna (#1586), the four raw fish items are in `data/items.toml` and can be given and carried (#1576), and `data/fish_bodies.toml` holds the game-side body data, read by `crates/game/src/fish_bodies.rs` (#1594). The bullets below that say `data/fish.toml` has no species or `data/items.toml` has no fish items predate this.
 - **Spawn query exists, no species.** `species_for(&FishColumn)` and the `data/fish.toml` loader are in `crates/layout/src/fish.rs` (`Fish::shipped`, `Fish::species_for`); `data/fish.toml` is schema comments only (decided in #93). `FishColumn` carries habitat, temperature and depth; `Layout::habitat_map` (`crates/layout/src/habitat_map.rs`) produces them per region. Habitat ids in `data/habitats.toml`: `frozen`, `warm_shallows`, `deep_water`, `rocky_shore`, `cold_open`, `temperate_open`.
 - **Nothing in `crates/game` uses fish or habitats.** `crates/game` depends on `layout` with `default-features = false` and has no habitat or `species_for` call.
@@ -30,7 +32,7 @@ phases:
 
 ## Reconciliation notes
 
-**Phase B still incomplete (plan #1601).** Plan #1601 is closed: the data and loader (#1663), the habitat column accessor (#1665), the entity store (#1666), swimming, schooling and scatter (#1668), the spawner with stock and despawn (#1675) and `FishWorld` with the multi-day headless test (`crates/game/tests/fish_days.rs`, #1677) are merged. Missing: the stock reset on the tick the clock enters gathering, which section 3.1 and Phase B's done-when ("the stock resets each morning") require. `FishSpawner` only returns despawned fish to the stock (`crates/game/src/fish_spawner.rs`); nothing refills it at the start of a day, and `fish_days.rs` does not check a reset (plan #1601's ticket 1607 left it out). Also, `FishWorld` is only called from that test, not from the game tick.
+**Phase B was incomplete after plan #1601; resolved by plan #1833.** The missing stock reset on the tick the clock enters gathering was added in #1841 (`FishSpawner::enters_gathering` in `crates/game/src/fish_spawner.rs`). `FishWorld` is not yet called from the game tick; Phase C/D tickets need to do that.
 
 1. **Squid rules.** Section 2.1 says squid "behave as SPEC 14's water spawn describes". SPEC 14 gives only a weight (10) and a population cap (5); it says nothing about swimming, depth or where squid spawn. Suggest: Phase E uses the cap and weight from SPEC 14 and takes squid movement and body data from this game's own data file, like fish; any further Beta fact is a `research` `spec-question`, not filled in by the implementer.
 2. **No day counter.** Sections 3.1 and 6 say stock resets "at the start of each day". `PhaseClock` only knows gathering and service. Suggest: a day is one gathering plus one service, and the reset happens on the tick the clock enters gathering (Phase B derives it from `PhaseClock::at`). See section 3.1.
@@ -89,7 +91,7 @@ The three fish are spawned by this game's own rules (section 3). Each species ge
 
 ### 2.1 Squid
 
-Squid spawn and behave as SPEC 14's water spawn describes; this idea adds no squid rules of its own and does not put squid in `data/fish.toml`. The rod never hooks a squid. A squid killed with the sword (section 4.5) gives `raw_squid` the same way a fish gives its raw item.
+Squid take their population cap (5) and spawn weight (10) from SPEC 14's water spawn. Everything else (box, swim speed, turn rate, health, school size, depth range and the raw item `raw_squid`) comes from a game-owned `[[body]]` entry for squid in `data/fish_bodies.toml`, and squid are spawned and steered by the same machinery as fish, as a kind the rod can't hook. This idea does not put squid in `data/fish.toml`. Any further Beta fact about squid is a separate `research` question. The rod never hooks a squid. A squid killed with the sword (section 4.5) gives `raw_squid` the same way a fish gives its raw item. (Decided in #2262.)
 
 > **Reconciler:** SPEC 14 has weight and cap only. See note 1.
 
@@ -139,8 +141,9 @@ Fish render as box models from the existing art (batch 11), using the textured b
 
 ### 4.3 Bite
 
-- While the bobber floats, a bite comes after a random delay (data, default 3 to 8 seconds). The species is drawn from the fish near the bobber if any are within a few blocks, otherwise from `species_for` at the bobber's column. A fish that is visibly swimming near the bobber is the one that bites, and it swims to the bobber first, with the `fishing_wake` particle trailing it.
-- On the bite, the bobber dips (and the `splash` particles play). The reel window is open for a set time (data, default 1 second).
+- While the bobber floats, a bite comes after a random delay (data, default 3 to 8 seconds). The species is drawn from the fish near the bobber, within a few blocks. If no fish is within a few blocks, there is no bite: the rod needs visible fish. A fish that is visibly swimming near the bobber is the one that bites, and it swims to the bobber first, with the `fishing_wake` particle trailing it. (Decided in #2078.)
+- On the bite, the bobber dips (and the `splash` particles play). The reel window is open for a set time (data, default 1 second). Phase D extends `client/particles.js` with sprite particles for `splash` and `fishing_wake`. (Decided in #2080.)
+- If the daily stock is empty when the bobber is cast, there are no bites until the next stock reset. (Decided in #2079.)
 
 ### 4.4 Reel
 
@@ -149,7 +152,7 @@ Fish render as box models from the existing art (batch 11), using the textured b
 - Fishing cannot be done while carrying, so a catch never displaces a carried item.
 - The bite is a single timed press. There is no hold or reel minigame, for any species.
 
-> **Reconciler:** see notes 7, 10 and 13. The rod's "stows" when the hands fill matches basic-gameplay section 6. "Species drawn ... otherwise from `species_for` at the bobber's column" can pick a species with no fish entity in the water; the bite must then spawn or take a stock-limited fish. See open question 3.
+> **Reconciler:** see notes 7, 10 and 13. The rod's "stows" when the hands fill matches basic-gameplay section 6. The case of a bite with no fish near the bobber is settled in section 4.3.
 
 ### 4.5 Sword
 
@@ -199,12 +202,3 @@ Add to the events of basic-gameplay section 11:
 5. The bite is a single timed press for every species (section 4.4).
 
 ## Open questions
-
-2. **Particles for `splash` and `fishing_wake`.** The client has no particle system.
-   - A: Phase D ships without particles and a follow-up adds them (suggested).
-   - B: add a minimal sprite-particle path to the client in Phase D.
-3. **A bite on a species with no fish nearby (section 4.3).**
-   - A: the bite spawns a fish of the drawn species just out of view and swims it to the bobber, taking one from the stock (suggested; keeps rule 1 approximately true).
-   - B: no bite if no fish is within a few blocks (the rod needs visible fish).
-4. **Squid body and swim data (note 1).** A: game-owned `data/fish_bodies.toml` entry like the fish (suggested). B: open a `research` question for the facts SPEC 14 lacks.
-5. **Stock when the stock is empty and the bobber is cast.** A: no bites until the next reset (suggested; matches rule 4). B: allow a slow trickle.

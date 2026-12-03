@@ -181,7 +181,7 @@ fn coarse_heightmap_matches_full_terrain() {
             let (x, z) = (i * step, k * step);
             let solid = |y: u32| {
                 let b = r.get(x, y, z);
-                b != Block::Air && b != Block::Water && b != Block::Ice
+                b != Block::Air && b != Block::Water && b != Block::Ice && b != Block::FloeIce
             };
             let top = (0..128).rev().find(|&y| solid(y)).unwrap_or(0);
             // gaps: air runs above sea level with solid above and below
@@ -634,12 +634,18 @@ fn existing_block_ids_are_unchanged() {
         ("kelp_0", 77),
         ("oyster", 79),
         ("scallop", 80),
+        ("lingon", 84),
+        ("blabar", 85),
+        ("smultron", 86),
+        ("johannesort", 87),
+        ("smorblomma", 88),
+        ("midsommarblomster", 89),
     ] {
         assert_eq!(block_id(name), Some(id), "{name}");
     }
     let mut names: Vec<_> = BLOCK_INFO.iter().map(|b| b.name).collect();
-    assert_eq!(names.len(), 84);
+    assert_eq!(names.len(), 90);
     names.sort();
     names.dedup();
-    assert_eq!(names.len(), 84);
+    assert_eq!(names.len(), 90);
 }

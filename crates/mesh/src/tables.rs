@@ -71,11 +71,24 @@ pub mod b {
     pub const DUNE_GRASS_LOWER: u8 = 66;
     pub const DUNE_GRASS_UPPER: u8 = 67;
     pub const TEST_WATERLOGGED_PLANT: u8 = 68;
+    pub const THATCH: u8 = 69;
+    pub const BARREL: u8 = 70;
+    pub const COUNTER: u8 = 74;
+    pub const PLATE_RACK: u8 = 75;
     pub const FLOE_ICE: u8 = 76;
     pub const KELP_0: u8 = 77;
     pub const KELP_1: u8 = 78;
     pub const OYSTER: u8 = 79;
     pub const SCALLOP: u8 = 80;
+    pub const DOCK_PLANKS: u8 = 81;
+    pub const DOCK_POST: u8 = 82;
+    pub const CHEST: u8 = 83;
+    pub const LINGON: u8 = 84;
+    pub const BLABAR: u8 = 85;
+    pub const SMULTRON: u8 = 86;
+    pub const JOHANNESORT: u8 = 87;
+    pub const SMORBLOMMA: u8 = 88;
+    pub const MIDSOMMARBLOMSTER: u8 = 89;
 }
 
 use b::*;
@@ -92,10 +105,11 @@ const fn flags(ids: &[u8]) -> [bool; 256] {
 
 /// Full cubes that hide the faces of whatever is next to them.
 #[rustfmt::skip]
-const SOLID: [u8; 18] = [
+const SOLID: [u8; 25] = [
     STONE, DIRT, GRASS, SAND, GRAVEL, OAK_LOG, BIRCH_LOG, SPRUCE_LOG, PUMPKIN, RAFT_PLANKS,
     BUTCHER_BLOCK, GRIDDLE, CRATE, FARMLAND_DRY, FARMLAND_WET, PLANTER_DIRT,
-    PLANTER_FARMLAND_DRY, PLANTER_FARMLAND_WET,
+    PLANTER_FARMLAND_DRY, PLANTER_FARMLAND_WET, THATCH, BARREL, COUNTER, PLATE_RACK, DOCK_PLANKS,
+    DOCK_POST, CHEST,
 ];
 pub const OPAQUE: [bool; 256] = flags(&SOLID);
 pub const LEAVES: [bool; 256] = flags(&[OAK_LEAVES, BIRCH_LEAVES, SPRUCE_LEAVES]);
@@ -116,8 +130,8 @@ pub const CROSS: [bool; 256] = flags(&[
     DAISY, BLUEBELL, MARSH_ORCHID, TALL_GRASS_DOUBLE_LOWER, TALL_GRASS_DOUBLE_UPPER, DRY_GRASS,
     DRY_GRASS_TALL_LOWER, DRY_GRASS_TALL_UPPER, FERN_DOUBLE_LOWER, FERN_DOUBLE_UPPER,
     CATTAIL_LOWER, CATTAIL_UPPER, LARGE_FERN, BROADLEAF, CACTUS_FLOWER, FROST_GRASS, TULIP_RED,
-    TULIP_SALMON, TULIP_YELLOW, DUNE_GRASS_LOWER, DUNE_GRASS_UPPER, WHEAT_0, WHEAT_1, WHEAT_2,
-    WHEAT_3, WHEAT_4, WHEAT_5, WHEAT_6, WHEAT_7,
+    TULIP_SALMON, TULIP_YELLOW, DUNE_GRASS_LOWER, DUNE_GRASS_UPPER, SMULTRON, JOHANNESORT, SMORBLOMMA, MIDSOMMARBLOMSTER,
+    WHEAT_0, WHEAT_1, WHEAT_2, WHEAT_3, WHEAT_4, WHEAT_5, WHEAT_6, WHEAT_7,
 ]);
 /// Upper blocks of two-block plants.
 pub const UPPER_HALF: [bool; 256] = flags(&[

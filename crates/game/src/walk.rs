@@ -5,11 +5,20 @@
 use crate::aliases::Aliases;
 use crate::animal_entities::{AnimalStore, DroppedItem};
 use crate::animals::Animals;
+use crate::chests::{
+    refused_ticks_from_data, restock, shipped_supplies, slot_count_from_data, Chests, LevelSupply,
+    Stocked, Supply,
+};
 use crate::collision::{block_selection_boxes_in, Aabb, CollisionWorld, RegionWorld};
 use crate::commands::{run_line, GameState, Registry};
 use crate::crops::Crops;
-use crate::events::GameEvent;
+use crate::day::DayClock;
+use crate::events::{GameEvent, Reason};
 use crate::farm::{FarmTile, FarmWorld};
+use crate::fish_entities::FishStore;
+use crate::fish_world::FishWorld;
+use crate::fishing::Fishing;
+use crate::fishing_config::FishingConfig;
 use crate::forage::{Forage, ForageConfig, Forager};
 use crate::growth::grow_crops;
 use crate::hands::{Hands, HandsConfig};
@@ -30,6 +39,7 @@ use crate::raft::{Drive, Raft, RaftWorld, Swell};
 use crate::replay::Fnv;
 use crate::rng::Rng;
 use crate::scene::RaftScene;
+use crate::stations::{StationKinds, Stations};
 use crate::stream::{StreamConfig, Streamer};
 use crate::targeting::{cast_target, ray_vs_box, Target, TargetableEntity, TargetingConfig};
 use crate::till::{TillConfig, Tiller};
@@ -149,6 +159,10 @@ const FIRST_ITEM_ID: crate::targeting::EntityId = 1 << 20;
 const FIRST_ANIMAL_ID: crate::targeting::EntityId = 1 << 24;
 /// Fixed seed for animal wandering until the world seed reaches the walker.
 const ANIMAL_SEED: u64 = 0;
+/// Fish entity ids start here, above the animal ids.
+const FIRST_FISH_ID: crate::targeting::EntityId = 1 << 28;
+/// Fixed seed for the fish until the world seed reaches the walker.
+const FISH_SEED: u64 = 0;
 const FORAGE_SEED: u64 = 1;
 const TILL_SEED: u64 = 2;
 const HARVEST_SEED: u64 = 3;
@@ -165,6 +179,8 @@ struct Floating {
     /// The player is at the helm and the move keys steer the raft.
     driving: bool,
     prev_heading: f64,
+    /// Block ids of the raft's rest-pose cells, so stations can be named.
+    blocks: HashMap<[i32; 3], u8>,
 }
 
 /// The player plus the eye positions of the last two ticks.
@@ -187,6 +203,8 @@ pub struct Walker {
     anim: Hands,
     items: ItemStore,
     animals: AnimalStore,
+    fish: FishWorld,
+    fishing: Fishing,
     forager: Forager,
     tiller: Tiller,
     crops: Crops,
@@ -195,11 +213,20 @@ pub struct Walker {
     spawn_rng: Rng,
     /// Yaw of the last ticked input, so commands can place things ahead.
     look_yaw: f32,
+    /// Pitch of the last ticked input.
+    look_pitch: f32,
     /// Events emitted since the last `drain_events`.
     events: Vec<GameEvent>,
     /// Ticks stepped so far, for cooldowns.
     sim_tick: u64,
     phases: PhaseClock,
+    day: DayClock,
+    /// Ticks added to `sim_tick` for the time of day, kept below the day length.
+    day_offset: u64,
+    /// While set, the offset backs off one tick per tick so the time holds.
+    day_frozen: bool,
+    /// Wind override in blocks per second `[dx, dz]`; the client uses it in place of the derived wind.
+    wind_pin: Option<[f64; 2]>,
     item_table: Items,
     state: PlayerState,
     /// Test override of the derived held thing.
@@ -217,6 +244,16 @@ pub struct Walker {
     /// Ticks `step` has asked the client to run, until `take_steps`.
     step_request: u32,
     aliases: Aliases,
+    /// Items sitting on raft stations, keyed by raft-local cell.
+    stations: Stations,
+    /// Items in raft chests, keyed by raft-local cell.
+    chests: Chests,
+    /// The tick before which a full chest's refusal still shows.
+    chest_refused_until: u64,
+    /// The level's supplies, restocked into the chests at each gathering start.
+    supplies: Vec<LevelSupply>,
+    /// What the last restock could not fit.
+    restock_lost: Vec<Stocked>,
 }
 
 impl Walker {
@@ -253,16 +290,28 @@ impl Walker {
                 FIRST_ANIMAL_ID,
                 ANIMAL_SEED,
             ),
+            fish: FishWorld::default_from_data(FISH_SEED, FIRST_FISH_ID)
+                .map_err(|e| PhysicsError::Invalid(e.to_string()))?,
+            fishing: Fishing::new(
+                FishingConfig::default_from_data()
+                    .map_err(|e| PhysicsError::Invalid(e.to_string()))?,
+                ItemEntityConfig::default_from_data(),
+            ),
             forager: Forager::new(ForageConfig::default_from_data(), FORAGE_SEED),
             tiller: Tiller::new(TillConfig::default_from_data(), TILL_SEED),
             crops: Crops::default_crops(),
             harvest_rng: Rng::new(HARVEST_SEED),
             spawn_rng: Rng::new(SPAWN_SEED),
             look_yaw: 0.0,
+            look_pitch: 0.0,
             events: Vec::new(),
             sim_tick: 0,
             phases: PhaseClock::default_phases()
                 .map_err(|e| PhysicsError::Invalid(e.to_string()))?,
+            day: DayClock::default_day().map_err(|e| PhysicsError::Invalid(e.to_string()))?,
+            day_offset: 0,
+            day_frozen: false,
+            wind_pin: None,
             item_table: Items::default_items(),
             state: PlayerState::new(&Items::default_items())
                 .map_err(|e| PhysicsError::Invalid(e.to_string()))?,
@@ -280,6 +329,16 @@ impl Walker {
             aliases: Aliases {
                 aliases: Vec::new(),
             },
+            stations: Stations::new(),
+            chests: Chests::new(slot_count_from_data().expect("shipped chests.toml")),
+            chest_refused_until: 0,
+            // The v0 level lists staples `data/items.toml` does not define yet
+            // (cooking-stations.md Phase A); until it does, stock what exists.
+            supplies: shipped_supplies()
+                .into_iter()
+                .filter(|s| Items::default_items().has_item(&s.item))
+                .collect(),
+            restock_lost: Vec::new(),
         })
     }
 
@@ -333,11 +392,68 @@ impl Walker {
         self.phases.at(self.sim_tick)
     }
 
+    /// The day clock, for time of day at an arbitrary fraction.
+    pub fn day(&self) -> &DayClock {
+        &self.day
+    }
+
+    /// Time of day now, in 0..1 (0 is midnight).
+    pub fn time_of_day(&self) -> f64 {
+        let d = self.day.day_ticks();
+        self.day
+            .time_of_day((self.sim_tick % d + self.day_offset) % d)
+    }
+
+    /// Scene brightness now.
+    pub fn daylight(&self) -> f64 {
+        self.day.daylight(self.time_of_day())
+    }
+
+    /// Unit vector toward the sun now.
+    pub fn sun_dir(&self) -> [f64; 3] {
+        self.day.sun_dir(self.time_of_day())
+    }
+
+    /// Jump to time of day `fraction` (wrapped into 0..1), to tick resolution.
+    pub fn set_time_of_day(&mut self, fraction: f64) {
+        let d = self.day.day_ticks();
+        let target = (fraction.rem_euclid(1.0) * d as f64).round() as u64 % d;
+        let at_zero = (target + d - self.day.start_offset_ticks()) % d;
+        self.day_offset = (at_zero + d - self.sim_tick % d) % d;
+    }
+
+    /// Hold the time of day (or let it run again from the held value).
+    pub fn set_day_frozen(&mut self, frozen: bool) {
+        self.day_frozen = frozen;
+    }
+
+    pub fn day_frozen(&self) -> bool {
+        self.day_frozen
+    }
+
+    /// Pin the wind to a fixed vector (or release it with `None`).
+    pub fn set_wind_pin(&mut self, pin: Option<[f64; 2]>) {
+        self.wind_pin = pin;
+    }
+
+    pub fn wind_pin(&self) -> Option<[f64; 2]> {
+        self.wind_pin
+    }
+
     /// FNV-1a 64 of the replay-relevant state; the set is listed in the
     /// `replay` module docs.
     pub fn world_hash(&self) -> u64 {
         let mut h = Fnv::new();
         h.u64(self.sim_tick);
+        h.u64(self.day_offset);
+        h.u64(u64::from(self.day_frozen));
+        match self.wind_pin {
+            Some(v) => {
+                h.u64(1);
+                h.f64s(&v);
+            }
+            None => h.u64(0),
+        }
         h.u64(u64::from(self.cheated));
         let p = &self.player;
         h.f64s(&p.pos);
@@ -376,13 +492,118 @@ impl Walker {
             h.f64s(&a.velocity);
             h.f64s(&[a.facing]);
         }
+        for f in self.fish.store().iter() {
+            h.u64(u64::from(f.id));
+            h.str(&f.species);
+            h.f64s(&f.pos);
+            h.f64s(&[f.heading]);
+        }
+        if let Some(b) = self.fishing.bobber() {
+            h.f64s(&b.pos());
+        }
         if let Some(f) = &self.floating {
             h.f64s(&f.raft.offset());
             h.u64(f.raft.quarter_turns() as u64);
             h.f64s(&[f.raft.heading()]);
             h.u64(u64::from(f.driving));
         }
+        for (cell, item) in self.stations.iter() {
+            for c in cell {
+                h.u64(i64::from(c) as u64);
+            }
+            h.str(&item.item);
+        }
+        for (cell, slots) in self.chests.iter() {
+            for c in cell {
+                h.u64(i64::from(c) as u64);
+            }
+            for (i, slot) in slots.iter().enumerate() {
+                if let Some(item) = slot {
+                    h.u64(i as u64);
+                    h.str(&item.item);
+                }
+            }
+        }
         h.finish()
+    }
+
+    /// The items on raft stations as `(raft-local cell, item name)`, sorted
+    /// by cell.
+    pub fn station_items(&self) -> Vec<([i32; 3], String)> {
+        self.stations
+            .iter()
+            .map(|(c, i)| (c, i.item.clone()))
+            .collect()
+    }
+
+    /// The items in raft chests as `(raft-local cell, item name)`, one per
+    /// occupied slot, sorted by cell then slot.
+    pub fn chest_items(&self) -> Vec<([i32; 3], String)> {
+        self.chests
+            .iter()
+            .flat_map(|(c, slots)| slots.iter().flatten().map(move |i| (c, i.item.clone())))
+            .collect()
+    }
+
+    /// Whether a full chest refused a deposit within the last few ticks
+    /// (`refused_ticks` in `data/chests.toml`), for the client's shake.
+    pub fn chest_refused(&self) -> bool {
+        self.sim_tick < self.chest_refused_until
+    }
+
+    /// Replace the level's supplies (the shipped v0 level's by default).
+    pub fn set_supplies(&mut self, supplies: Vec<LevelSupply>) {
+        self.supplies = supplies;
+    }
+
+    /// What the last restock could not fit, as `(chest cell, item, count)`.
+    pub fn restock_lost(&self) -> Vec<([i32; 3], String, usize)> {
+        let lost = self.restock_lost.iter();
+        lost.map(|s| (s.cell, s.item.clone(), s.count)).collect()
+    }
+
+    /// Top the raft chests up to the level's supplies when tick `tick` is the
+    /// first of a gathering phase (tick 0 included), and report each chest
+    /// that received something.
+    fn restock_chests(&mut self, tick: u64) {
+        let starts = self.phases.at(tick).0 == Phase::Gathering
+            && (tick == 0 || self.phases.at(tick - 1).0 != Phase::Gathering);
+        let (Some(f), true) = (&self.floating, starts) else {
+            return;
+        };
+        let chest = terrain::block_id("chest");
+        let mut cells: Vec<[i32; 3]> = f
+            .blocks
+            .iter()
+            .filter(|(_, b)| Some(**b) == chest)
+            .map(|(c, _)| *c)
+            .collect();
+        // Chest numbers follow raft cell order: y, then z, then x.
+        cells.sort_by_key(|&[x, y, z]| (y, z, x));
+        let supplies: Vec<Supply> = self
+            .supplies
+            .iter()
+            .filter_map(|s| {
+                Some(Supply {
+                    item: s.item.clone(),
+                    count: s.count,
+                    cell: *cells.get(s.chest)?,
+                })
+            })
+            .collect();
+        let r = restock(&mut self.chests, &supplies, &self.item_table).expect("supply items");
+        for s in &r.added {
+            match self.events.last_mut() {
+                Some(GameEvent::ChestRestocked { chest, items }) if *chest == s.cell => {
+                    items.extend(std::iter::repeat_n(s.item.clone(), s.count));
+                }
+                _ => self.events.push(GameEvent::ChestRestocked {
+                    chest: s.cell,
+                    items: vec![s.item.clone(); s.count],
+                }),
+            }
+        }
+        self.restock_lost = r.lost;
     }
 
     /// Whether a cheat command has run this session.
@@ -518,6 +739,18 @@ impl Walker {
             drive: Drive::default_from_data()?,
             driving: false,
             prev_heading: 0.0,
+            blocks: scene
+                .cells
+                .iter()
+                .map(|&[x, y, z]| {
+                    let i = scene.raft.index(
+                        (x - scene.raft.x0) as u32,
+                        y as u32,
+                        (z - scene.raft.z0) as u32,
+                    );
+                    ([x, y, z], scene.raft.blocks[i])
+                })
+                .collect(),
         });
         w.add_region(scene.sea);
         w.entities = scene.entities;
@@ -585,6 +818,22 @@ impl Walker {
     /// The yaw of the last ticked input.
     pub fn look_yaw(&self) -> f32 {
         self.look_yaw
+    }
+
+    /// The bobber, if a line is out.
+    pub fn bobber(&self) -> Option<&crate::bobber::Bobber> {
+        self.fishing.bobber()
+    }
+
+    /// Where the rod tip is, `alpha` between the last two ticks: ahead of and
+    /// below the eye by the amounts in `data/fishing.toml`.
+    pub fn rod_tip(&self, alpha: f64) -> [f64; 3] {
+        let cfg = self.fishing.config();
+        let look = look_dir(self.look_yaw, self.look_pitch);
+        let eye = self.eye(alpha);
+        let mut tip = [0, 1, 2].map(|i| eye[i] + look[i] * cfg.rod_tip_reach);
+        tip[1] -= cfg.rod_tip_drop;
+        tip
     }
 
     /// The sim RNG that `spawn` scatters with.
@@ -658,7 +907,13 @@ impl Walker {
         };
         self.run_queued_commands();
         self.look_yaw = input.yaw;
+        self.look_pitch = input.pitch;
+        self.restock_chests(self.sim_tick);
         self.sim_tick += 1;
+        if self.day_frozen {
+            let d = self.day.day_ticks();
+            self.day_offset = (self.day_offset + d - 1) % d;
+        }
         self.anim.advance();
         if self.player.dead {
             self.anim.clear();
@@ -670,6 +925,7 @@ impl Walker {
             self.state.select(slot);
         }
         let hands_were_empty = self.state.hands.is_none();
+        let rod_in_hand = self.held() == HeldThing::Tool("fishing_rod".into());
         match &mut self.floating {
             Some(f) => {
                 // The raft moves (carrying the player), then the player's own
@@ -710,8 +966,19 @@ impl Walker {
                 self.prev_eye = self.cur_eye;
                 self.cur_eye = eye_above(self.player.pos, &self.physics, input.sneak);
                 self.items.tick(&world);
+                self.fishing
+                    .tick(&world, rod_in_hand, self.player.pos, &mut self.events);
                 let dropped = self.animals.tick(&world);
                 Self::spawn_drops(&mut self.items, &mut self.events, dropped);
+                self.fish.tick(
+                    self.sim_tick,
+                    f.raft.centre(),
+                    &self.player.aabb(&self.physics),
+                    &world,
+                    |x, z| self.streamer.as_mut().and_then(|s| s.fish_column(x, z)),
+                );
+                self.fishing
+                    .tick_bite(&world, &mut self.fish, &mut self.events);
                 let aim = aim(
                     &world,
                     &entities,
@@ -721,10 +988,14 @@ impl Walker {
                     input,
                 );
                 let events_before = self.events.len();
+                let aim = name_raft_target(f, aim);
                 self.take_aim(aim, input);
                 // An interact that did something else (picked up, planted,
                 // picked or harvested a crop or flower) does not also toggle.
-                let acted = self.events.len() != events_before
+                // A refusal is not an action.
+                let acted = self.events[events_before..]
+                    .iter()
+                    .any(|e| !matches!(e, GameEvent::ActionRefused { .. }))
                     || hands_were_empty != self.state.hands.is_none();
                 if input.interact && !acted {
                     if let Some(f) = &mut self.floating {
@@ -738,8 +1009,20 @@ impl Walker {
                 self.prev_eye = self.cur_eye;
                 self.cur_eye = eye_above(self.player.pos, &self.physics, input.sneak);
                 self.items.tick(&self.world);
+                self.fishing
+                    .tick(&self.world, rod_in_hand, self.player.pos, &mut self.events);
                 let dropped = self.animals.tick(&self.world);
                 Self::spawn_drops(&mut self.items, &mut self.events, dropped);
+                let pos = self.player.pos;
+                self.fish.tick(
+                    self.sim_tick,
+                    [pos[0], pos[2]],
+                    &self.player.aabb(&self.physics),
+                    &self.world,
+                    |x, z| self.streamer.as_mut().and_then(|s| s.fish_column(x, z)),
+                );
+                self.fishing
+                    .tick_bite(&self.world, &mut self.fish, &mut self.events);
                 let aim = aim(
                     &self.world,
                     &entities,
@@ -866,6 +1149,31 @@ impl Walker {
         self.animals.spawn(species, pos, facing)
     }
 
+    /// Put a fish of `species` in the world, returning its entity id, or
+    /// `None` for an unknown species.
+    pub fn spawn_fish(
+        &mut self,
+        species: &str,
+        pos: [f64; 3],
+        heading: f64,
+    ) -> Option<crate::targeting::EntityId> {
+        self.fish.spawn(species, pos, heading)
+    }
+
+    /// Make fish `id` swim to `point`, as a bite does (for tests and tools).
+    pub fn lure_fish(&mut self, id: crate::targeting::EntityId, point: [f64; 3]) {
+        self.fish.set_lure(id, point);
+    }
+
+    /// Set what is left of today's fish stock (for tests and tools).
+    pub fn set_fish_stock(&mut self, stock: u32) {
+        self.fish.set_stock(stock);
+    }
+
+    pub fn fish(&self) -> &FishStore {
+        self.fish.store()
+    }
+
     pub fn animals(&self) -> &AnimalStore {
         &self.animals
     }
@@ -935,16 +1243,22 @@ impl Walker {
         self.state.hands.as_ref()
     }
 
-    /// Stub entities plus the loose items and animals, as the eye ray sees them.
+    /// Stub entities plus the loose items, animals and fish, as the eye ray sees them.
     fn all_entities(&self) -> Vec<TargetableEntity> {
         let mut all = self.entities.clone();
         all.extend(self.items.targetables());
         all.extend(self.animals.targetables());
+        all.extend(self.fish.store().targetables());
         all
     }
 
     /// Record this tick's aim and run the presses in `input` against it.
-    fn take_aim(&mut self, aim: Aim, input: &TickInput) {
+    fn take_aim(&mut self, mut aim: Aim, input: &TickInput) {
+        let line_out = self.fishing.line_out();
+        aim.facts.line_out = line_out;
+        if let Some((_, facts)) = &mut aim.far {
+            facts.line_out = line_out;
+        }
         self.target = aim.target;
         self.target_box = aim.boxed;
         let ctx = ResolveCtx {
@@ -956,6 +1270,57 @@ impl Walker {
         // Tools are stowed while carrying: primary does nothing.
         let mut pressed = *input;
         pressed.primary &= self.state.hands.is_none();
+        if input.primary && !pressed.primary {
+            self.refuse("swing", Reason::ToolsStowed);
+        }
+        if let (Target::None, Some((far, facts))) = (aim.target, aim.far) {
+            for (button, action, silent) in [
+                (Button::Primary, "swing", true),
+                (Button::Secondary, "use", false),
+            ] {
+                let pressed = match button {
+                    Button::Primary => pressed.primary,
+                    _ => pressed.secondary,
+                };
+                let resolves = |target| {
+                    resolve(
+                        &self.rules.rules,
+                        &ResolveCtx {
+                            held: ctx.held.clone(),
+                            button,
+                            target,
+                            facts: facts.clone(),
+                        },
+                    )
+                    .is_some()
+                };
+                // A press that works on no target at all (a cast) is not refused.
+                let too_far = !matches!(far, Target::None) && resolves(far);
+                let works_bare = matches!(far, Target::None) && resolves(far);
+                if pressed && too_far {
+                    self.refuse(action, Reason::TooFar);
+                } else if pressed && !silent && !works_bare {
+                    self.refuse(action, Reason::NothingHere);
+                }
+            }
+        }
+        // A secondary press on a near target no rule covers. A loose item is
+        // `pick_up`'s to accept or refuse.
+        let loose = matches!(aim.target, Target::Entity { id } if self.items.get(id).is_some());
+        if pressed.secondary
+            && !matches!(aim.target, Target::None)
+            && !loose
+            && resolve(
+                &self.rules.rules,
+                &ResolveCtx {
+                    button: Button::Secondary,
+                    ..ctx.clone()
+                },
+            )
+            .is_none()
+        {
+            self.refuse("use", Reason::NothingHere);
+        }
         if pressed.primary {
             self.events.push(GameEvent::Swing {
                 player: "player".to_string(),
@@ -994,6 +1359,23 @@ impl Walker {
             match button {
                 Button::Primary => self.anim.start_swing(),
                 Button::Secondary => self.anim.start_use(),
+                Button::Interact => {}
+            }
+        }
+        if ran.contains(&ActionKind::Cast) {
+            let eye = self.cur_eye;
+            self.fishing
+                .cast(eye, look_dir(input.yaw, input.pitch), &mut self.events);
+        }
+        if ran.contains(&ActionKind::Reel) {
+            if let Some(c) = self.fishing.reel_press(&mut self.fish, &mut self.events) {
+                self.events.push(GameEvent::FishCaught {
+                    player: "player".to_string(),
+                    species: c.species,
+                    item: c.raw_item.clone(),
+                    method: "rod".to_string(),
+                });
+                self.state.hands = Some(ItemInstance { item: c.raw_item });
             }
         }
         if let (true, Target::Block { pos, .. }) = (ran.contains(&ActionKind::Forage), ctx.target) {
@@ -1022,7 +1404,12 @@ impl Walker {
             let [x, y, z] = pos;
             let from = self.world.block_at(x, y, z);
             let tilled = self.tiller.till(&mut self.world, pos, self.sim_tick);
-            if tilled.is_some() {
+            if tilled.is_none() {
+                self.events.push(GameEvent::ActionRefused {
+                    action: "till".to_string(),
+                    reason: Reason::NothingHere,
+                });
+            } else {
                 self.events.push(GameEvent::BlockTilled {
                     position: pos,
                     from: from.info().name.to_string(),
@@ -1059,6 +1446,8 @@ impl Walker {
                     position: pos,
                     crop: crop_name(kind).to_string(),
                 });
+            } else {
+                self.refuse("plant", Reason::NothingHere);
             }
         }
         if let (true, Target::Block { pos, .. }) = (ran.contains(&ActionKind::Pick), ctx.target) {
@@ -1070,7 +1459,11 @@ impl Walker {
             let mature = tile.and_then(tile_crop_state) == Some("mature");
             let drops = pick_crop(&mut self.world, &self.crops, &mut self.harvest_rng, pos);
             let at = pos.map(|c| f64::from(c) + 0.5);
-            if let Some(item) = pick_flower(&mut self.world, &self.item_table, pos) {
+            let flower = pick_flower(&mut self.world, &self.item_table, pos);
+            if flower.is_none() && !(mature && drops.is_some()) {
+                self.refuse("pick", Reason::NothingHere);
+            }
+            if let Some(item) = flower {
                 if self.state.hands.is_none() {
                     self.events.push(GameEvent::ItemPickedUp {
                         item: item.clone(),
@@ -1107,6 +1500,31 @@ impl Walker {
             }
         }
         for hit in &self.dispatcher.hits {
+            if let Some(f) = self.fish.store().get(hit.id) {
+                let taken = hit.damage.min(f.health);
+                if taken > 0 {
+                    self.events.push(GameEvent::EntityHurt {
+                        entity: hit.id,
+                        attacker: "player".to_string(),
+                        damage: taken,
+                    });
+                }
+                if let Some(c) = self.fish.hit(hit.id, hit.damage, self.player.pos) {
+                    self.events.push(GameEvent::EntityKilled {
+                        entity: hit.id,
+                        kind: c.species.clone(),
+                        attacker: "player".to_string(),
+                    });
+                    self.events.push(GameEvent::FishCaught {
+                        player: "player".to_string(),
+                        species: c.species,
+                        item: c.raw_item.clone(),
+                        method: "sword".to_string(),
+                    });
+                    self.state.hands = Some(ItemInstance { item: c.raw_item });
+                }
+                continue;
+            }
             let was_dying = self
                 .animals
                 .get(hit.id)
@@ -1129,11 +1547,77 @@ impl Walker {
                 });
             }
         }
+        let on_raft = self.target_box.is_some_and(|b| b.1);
+        if let (true, Target::Block { pos, .. }) = (input.interact && on_raft, ctx.target) {
+            self.station_press(pos, &ctx);
+        }
         self.facts = ctx.facts;
         if input.secondary {
             self.pick_up();
         } else if input.drop {
             self.drop_carried(input);
+        }
+    }
+
+    /// An interact press on the raft block at world cell `pos`: put the
+    /// carried item down on a free surface station, or take the item on it.
+    fn station_press(&mut self, pos: [i32; 3], ctx: &ResolveCtx) {
+        let ctx = ResolveCtx {
+            button: Button::Interact,
+            ..ctx.clone()
+        };
+        let (Some(r), Some(name), Some(cell)) = (
+            resolve(&self.rules.rules, &ctx),
+            ctx.facts.block.as_deref(),
+            self.floating.as_ref().and_then(|f| f.raft.cell_at(pos)),
+        ) else {
+            return;
+        };
+        match r.action {
+            ActionKind::PutDown if StationKinds::shipped().holds_on_top(name) => {
+                let Some(item) = self.state.hands.take() else {
+                    return;
+                };
+                match self.stations.put_down(cell, item) {
+                    Ok(()) => {
+                        let item = self.stations.get(cell).expect("just stored").item.clone();
+                        self.events.push(GameEvent::ItemPutDown {
+                            item,
+                            target: name.to_string(),
+                        });
+                    }
+                    Err(item) => self.state.hands = Some(item),
+                }
+            }
+            ActionKind::Store => {
+                let Some(item) = self.state.hands.take() else {
+                    return;
+                };
+                let name = item.item.clone();
+                match self.chests.deposit(cell, item) {
+                    Ok(slot) => self.events.push(GameEvent::ItemStored {
+                        item: name,
+                        chest: cell,
+                        slot,
+                    }),
+                    Err(item) => {
+                        self.state.hands = Some(item);
+                        let n = refused_ticks_from_data().expect("shipped chests.toml");
+                        self.chest_refused_until = self.sim_tick + n;
+                        self.refuse("store", Reason::ChestFull);
+                    }
+                }
+            }
+            ActionKind::Take => {
+                if let Some(item) = self.stations.take(cell) {
+                    self.events.push(GameEvent::ItemPickedUp {
+                        item: item.item.clone(),
+                        player: "player".to_string(),
+                    });
+                    self.state.hands = Some(item);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1144,13 +1628,20 @@ impl Walker {
             return;
         };
         let speed = self.items.config().throw_speed;
-        let velocity = look_dir(input).map(|c| c * speed);
+        let velocity = look_dir(input.yaw, input.pitch).map(|c| c * speed);
         self.events.push(GameEvent::ItemDropped {
             item: carried.item.clone(),
             position: self.cur_eye,
             source: "player".to_string(),
         });
         self.items.spawn(carried, self.cur_eye, velocity);
+    }
+
+    fn refuse(&mut self, action: &str, reason: Reason) {
+        self.events.push(GameEvent::ActionRefused {
+            action: action.to_string(),
+            reason,
+        });
     }
 
     /// Secondary (right-click) picks up the targeted loose item if the hands
@@ -1168,9 +1659,11 @@ impl Walker {
         let tool = self.item_table.has_tool(&e.item.item);
         if tool {
             if self.state.first_empty_belt_slot().is_none() {
+                self.refuse("pickup", Reason::HandsFull);
                 return;
             }
         } else if self.state.hands.is_some() {
+            self.refuse("pickup", Reason::HandsFull);
             return;
         }
         let Some(e) = self.items.remove(id) else {
@@ -1321,12 +1814,27 @@ struct Aim {
     facts: TargetFacts,
     /// The box to outline and whether the raft owns it.
     boxed: Option<(Aabb, bool)>,
+    /// Only when nothing is in reach and a button was pressed: what the
+    /// longer `refusal_reach` look finds instead.
+    far: Option<(Target, TargetFacts)>,
+}
+
+/// Rules see a raft block by its name: the base world has no block where the
+/// raft is.
+fn name_raft_target(f: &Floating, mut aim: Aim) -> Aim {
+    if let (Target::Block { pos, .. }, Some((_, true))) = (aim.target, aim.boxed) {
+        let id = f.raft.cell_at(pos).and_then(|c| f.blocks.get(&c));
+        if let Some(&id) = id {
+            aim.facts.block = Some(Block::from_u8(id).info().name.to_string());
+        }
+    }
+    aim
 }
 
 /// Unit look vector, the same as `Pose::forward` in camera.rs, in f64.
-fn look_dir(input: &TickInput) -> [f64; 3] {
-    let (sy, cy) = (input.yaw as f64).sin_cos();
-    let (sp, cp) = (input.pitch as f64).sin_cos();
+fn look_dir(yaw: f32, pitch: f32) -> [f64; 3] {
+    let (sy, cy) = f64::from(yaw).sin_cos();
+    let (sp, cp) = f64::from(pitch).sin_cos();
     [sy * cp, sp, -cy * cp]
 }
 
@@ -1354,7 +1862,28 @@ fn aim(
     eye: [f64; 3],
     input: &TickInput,
 ) -> Aim {
-    let dir = look_dir(input);
+    let mut a = aim_within(world, entities, cfg, items, eye, input);
+    if a.target == Target::None && (input.primary || input.secondary) {
+        let long = TargetingConfig {
+            block_reach: cfg.refusal_reach,
+            entity_reach: cfg.refusal_reach,
+            ..*cfg
+        };
+        let f = aim_within(world, entities, &long, items, eye, input);
+        a.far = Some((f.target, f.facts));
+    }
+    a
+}
+
+fn aim_within(
+    world: &impl CollisionWorld,
+    entities: &[TargetableEntity],
+    cfg: &TargetingConfig,
+    items: &Items,
+    eye: [f64; 3],
+    input: &TickInput,
+) -> Aim {
+    let dir = look_dir(input.yaw, input.pitch);
     let target = cast_target(world, entities, cfg, eye, dir);
     match target {
         Target::Block { pos, .. } => {
@@ -1390,6 +1919,7 @@ fn aim(
                     ..TargetFacts::default()
                 },
                 boxed,
+                far: None,
             }
         }
         Target::Entity { id } => {
@@ -1401,12 +1931,14 @@ fn aim(
                     ..TargetFacts::default()
                 },
                 boxed: e.map(|e| (e.aabb, false)),
+                far: None,
             }
         }
         Target::None => Aim {
             target,
             facts: TargetFacts::default(),
             boxed: None,
+            far: None,
         },
     }
 }
@@ -1530,6 +2062,75 @@ mod tests {
             w.preview(Button::Primary).map(|r| r.action),
             Some(ActionKind::Attack)
         );
+    }
+
+    #[test]
+    fn the_eye_ray_targets_a_spawned_fish_in_reach_only() {
+        let mut w = settled();
+        let id = w.spawn_fish("mackerel", [0.5, 4.6, -2.0], 0.0).unwrap();
+        w.tick(&look(-0.4, false));
+        assert_eq!(w.target(), Target::Entity { id });
+        assert_eq!(w.fish().get(id).map(|f| f.id), Some(id));
+        let far = w.spawn_fish("mackerel", [0.5, 4.0, -40.0], 0.0).unwrap();
+        w.tick(&look(-0.05, false));
+        assert_ne!(w.target(), Target::Entity { id: far });
+    }
+
+    fn fish_in_front(w: &mut Walker) -> crate::targeting::EntityId {
+        let id = w.spawn_fish("mackerel", [0.5, 4.6, -2.0], 0.0).unwrap();
+        w.tick(&look(-0.4, false));
+        assert_eq!(w.target(), Target::Entity { id });
+        id
+    }
+
+    #[test]
+    fn a_sword_hit_kills_a_fish_into_the_hands() {
+        let mut w = settled();
+        let id = fish_in_front(&mut w);
+        let before = w.fish.stock() as usize + w.fish().len();
+        w.player_state_mut().select(1);
+        w.tick(&look(-0.4, false));
+        w.drain_events();
+        w.tick(&click());
+        assert_eq!(w.hands().map(|h| h.item.as_str()), Some("raw_mackerel"));
+        assert_eq!(w.fish().get(id), None);
+        assert_eq!(w.fish.stock() as usize + w.fish().len(), before - 1);
+        let ev = w.drain_events();
+        assert!(ev.contains(&hurt(id, 4)), "{ev:?}");
+        assert!(ev.contains(&killed(id, "mackerel")), "{ev:?}");
+        assert!(ev.contains(&GameEvent::FishCaught {
+            player: "player".into(),
+            species: "mackerel".into(),
+            item: "raw_mackerel".into(),
+            method: "sword".into(),
+        }));
+    }
+
+    #[test]
+    fn punches_wound_a_fish_until_it_dies() {
+        let mut w = settled();
+        let id = fish_in_front(&mut w);
+        w.drain_events();
+        w.tick(&click());
+        assert_eq!(w.fish().get(id).map(|f| f.health), Some(3));
+        assert!(w.hands().is_none());
+        for _ in 0..3 {
+            w.tick(&look(-0.4, false));
+            w.tick(&click());
+        }
+        assert_eq!(w.fish().get(id), None);
+        assert_eq!(w.hands().map(|h| h.item.as_str()), Some("raw_mackerel"));
+    }
+
+    #[test]
+    fn full_hands_do_not_hit_a_fish() {
+        let mut w = settled();
+        let id = fish_in_front(&mut w);
+        w.player_state_mut().select(1);
+        w.state.hands = Some(seeds());
+        w.tick(&click());
+        assert_eq!(w.fish().get(id).map(|f| f.health), Some(4));
+        assert_eq!(w.hands(), Some(&seeds()));
     }
 
     fn cow_health(w: &Walker, id: crate::targeting::EntityId) -> u32 {
@@ -1694,6 +2295,109 @@ mod tests {
         w.tick(&pick_up());
         assert_eq!(w.hands().map(|h| h.item.clone()), Some(name));
         assert_eq!(w.items().len(), ids.len() - 1);
+    }
+
+    fn refusals(w: &mut Walker) -> Vec<(String, Reason)> {
+        w.drain_events()
+            .into_iter()
+            .filter_map(|e| match e {
+                GameEvent::ActionRefused { action, reason } => Some((action, reason)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn primary_while_carrying_is_refused_without_a_swing() {
+        let mut w = settled();
+        w.state.hands = Some(seeds());
+        w.drain_events();
+        w.tick(&click());
+        let events = w.drain_events();
+        assert!(!events.iter().any(|e| matches!(e, GameEvent::Swing { .. })));
+        let n = events
+            .iter()
+            .filter(|e| {
+                matches!(e, GameEvent::ActionRefused { action, reason }
+                if action == "swing" && *reason == Reason::ToolsStowed)
+            })
+            .count();
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn pick_up_with_full_hands_is_refused_and_the_item_stays() {
+        let (mut w, id) = facing_seeds();
+        w.state.hands = Some(ItemInstance {
+            item: "other".into(),
+        });
+        w.drain_events();
+        w.tick(&pick_up());
+        assert_eq!(
+            refusals(&mut w),
+            vec![("pickup".to_string(), Reason::HandsFull)]
+        );
+        assert!(w.items().get(id).is_some());
+    }
+
+    fn facing_loose_sword() -> (Walker, crate::targeting::EntityId) {
+        let mut w = settled();
+        let id = w.spawn_item(
+            ItemInstance {
+                item: "sword".into(),
+            },
+            [0.5, 5.62, -1.0],
+        );
+        w.tick(&look(0.0, false));
+        assert_eq!(w.target(), Target::Entity { id });
+        (w, id)
+    }
+
+    #[test]
+    fn loose_tool_with_a_full_belt_is_refused_once_and_stays() {
+        let (mut w, id) = facing_loose_sword();
+        for slot in 1..crate::items::BELT_SLOTS {
+            w.state.tool_belt[slot] = Some(crate::items::ToolInstance { tool: "hoe".into() });
+        }
+        w.drain_events();
+        w.tick(&pick_up());
+        assert_eq!(
+            refusals(&mut w),
+            vec![("pickup".to_string(), Reason::HandsFull)]
+        );
+        assert!(w.items().get(id).is_some());
+        assert_eq!(w.hands(), None);
+    }
+
+    #[test]
+    fn loose_tool_with_a_free_belt_slot_is_stowed_without_refusal() {
+        let (mut w, id) = facing_loose_sword();
+        w.state.hands = Some(seeds());
+        for slot in 1..crate::items::BELT_SLOTS {
+            w.state.tool_belt[slot] = None;
+        }
+        w.drain_events();
+        w.tick(&pick_up());
+        assert!(refusals(&mut w).is_empty());
+        assert!(w.items().get(id).is_none());
+        assert_eq!(w.hands(), Some(&seeds()));
+    }
+
+    #[test]
+    fn a_refusal_does_not_stop_the_helm_toggle() {
+        let mut w = at_the_helm();
+        w.state.hands = Some(seeds());
+        w.drain_events();
+        w.tick(&TickInput {
+            interact: true,
+            primary: true,
+            ..look(0.0, false)
+        });
+        assert!(w.driving());
+        assert_eq!(
+            refusals(&mut w),
+            vec![("swing".to_string(), Reason::ToolsStowed)]
+        );
     }
 
     #[test]
@@ -2211,6 +2915,105 @@ mod tests {
         assert!(replay(&rec, &mut late).is_err());
         rec.cheated = false;
         assert!(replay(&rec, &mut with_cmds()).is_err());
+    }
+
+    #[test]
+    fn day_follows_the_tick_until_set_and_frozen() {
+        let clock = DayClock::default_day().unwrap();
+        let mut w = with_cmds();
+        assert_eq!(w.time_of_day(), clock.time_of_day(w.sim_tick()));
+        w.tick(&TickInput::default());
+        assert_eq!(w.time_of_day(), clock.time_of_day(w.sim_tick()));
+        assert_eq!(w.daylight(), clock.daylight(w.time_of_day()));
+        assert_eq!(w.sun_dir(), clock.sun_dir(w.time_of_day()));
+
+        let step = 1.0 / clock.day_ticks() as f64;
+        w.set_time_of_day(0.75);
+        assert_eq!(w.time_of_day(), 0.75);
+        w.tick(&TickInput::default());
+        assert!((w.time_of_day() - 0.75 - step).abs() < 1e-12);
+        w.set_time_of_day(1.0 - step);
+        w.tick(&TickInput::default());
+        assert_eq!(w.time_of_day(), 0.0);
+
+        w.set_time_of_day(0.3);
+        let held = w.time_of_day();
+        w.set_day_frozen(true);
+        for _ in 0..5 {
+            w.tick(&TickInput::default());
+            assert_eq!(w.time_of_day(), held);
+        }
+        w.set_day_frozen(false);
+        w.tick(&TickInput::default());
+        assert!((w.time_of_day() - held - step).abs() < 1e-12);
+    }
+
+    #[test]
+    fn day_is_exact_at_huge_ticks() {
+        let clock = DayClock::default_day().unwrap();
+        let mut w = with_cmds();
+        w.sim_tick = u64::MAX / 2;
+        assert_eq!(w.time_of_day(), clock.time_of_day(u64::MAX / 2));
+        w.set_time_of_day(0.5);
+        assert_eq!(w.time_of_day(), 0.5);
+        w.tick(&TickInput::default());
+        assert!((w.time_of_day() - 0.5 - 1.0 / clock.day_ticks() as f64).abs() < 1e-12);
+    }
+
+    #[test]
+    fn world_hash_covers_station_contents() {
+        let build = || {
+            let mut w = Walker::in_raft_scene(crate::scene::raft_scene()).unwrap();
+            w.tick(&TickInput::default());
+            w
+        };
+        let (mut a, b) = (build(), build());
+        assert_eq!(a.world_hash(), b.world_hash());
+        let cell = [0, 0, 0];
+        let item = ItemInstance {
+            item: "raw_beef".into(),
+        };
+        a.stations.put_down(cell, item).unwrap();
+        assert_ne!(a.world_hash(), b.world_hash());
+        a.stations.take(cell);
+        assert_eq!(a.world_hash(), b.world_hash());
+    }
+
+    #[test]
+    fn world_hash_covers_the_day_state() {
+        let run = |set: bool, freeze: bool| {
+            let mut w = with_cmds();
+            if set {
+                w.set_time_of_day(0.6);
+            }
+            w.set_day_frozen(freeze);
+            w.tick(&TickInput::default());
+            w.world_hash()
+        };
+        assert_eq!(run(true, true), run(true, true));
+        assert_ne!(run(false, false), run(true, false));
+        assert_ne!(run(true, false), run(true, true));
+    }
+
+    #[test]
+    fn wind_pin_round_trips_and_is_hashed() {
+        let mut w = with_cmds();
+        assert_eq!(w.wind_pin(), None);
+        w.set_wind_pin(Some([1.5, -2.0]));
+        assert_eq!(w.wind_pin(), Some([1.5, -2.0]));
+        w.set_wind_pin(None);
+        assert_eq!(w.wind_pin(), None);
+
+        let run = |pin: Option<[f64; 2]>| {
+            let mut w = with_cmds();
+            w.set_wind_pin(pin);
+            w.tick(&TickInput::default());
+            w.world_hash()
+        };
+        assert_eq!(run(Some([1.0, 2.0])), run(Some([1.0, 2.0])));
+        assert_ne!(run(None), run(Some([1.0, 2.0])));
+        assert_ne!(run(Some([1.0, 2.0])), run(Some([2.0, 1.0])));
+        assert_ne!(run(None), run(Some([0.0, 0.0])));
     }
 
     #[test]
@@ -3298,6 +4101,167 @@ mod tests {
         assert_eq!(seen, run(), "replays identically");
     }
 
+    /// Looking down so the floor is 5.5 blocks along the ray: past `block`
+    /// reach (4.5), inside `refusal` reach.
+    fn far_floor(secondary: bool, primary: bool) -> TickInput {
+        TickInput {
+            pitch: -(1.62f32 / 5.5).asin(),
+            secondary,
+            primary,
+            ..TickInput::default()
+        }
+    }
+
+    #[test]
+    fn a_press_past_reach_refuses_too_far_when_the_rule_would_match() {
+        let mut w = grass_floor_walker(1);
+        w.tick(&far_floor(false, false));
+        assert_eq!(w.target(), Target::None);
+        assert!(refusals(&mut w).is_empty(), "no press, no refusal");
+        w.tick(&far_floor(true, false));
+        assert_eq!(refusals(&mut w), [("use".to_string(), Reason::TooFar)]);
+        assert!(!tilled(&w, 0));
+    }
+
+    #[test]
+    fn a_cast_at_open_sky_is_not_refused() {
+        let mut w = grass_floor_walker(1);
+        w.set_held(HeldThing::Tool("fishing_rod".into()));
+        w.tick(&look(0.0, false));
+        w.drain_events();
+        w.tick(&press_secondary());
+        assert!(refusals(&mut w).is_empty());
+    }
+
+    #[test]
+    fn a_secondary_press_at_nothing_refuses_nothing_here() {
+        let mut w = grass_floor_walker(1);
+        w.tick(&look(0.0, false));
+        w.drain_events();
+        w.tick(&press_secondary());
+        assert_eq!(refusals(&mut w), [("use".to_string(), Reason::NothingHere)]);
+        // The floor is beyond even the refusal reach.
+        let mut w = grass_floor_walker(1);
+        w.tick(&TickInput {
+            pitch: -(1.62f32 / 7.0).asin(),
+            secondary: true,
+            ..TickInput::default()
+        });
+        assert_eq!(refusals(&mut w), [("use".to_string(), Reason::NothingHere)]);
+    }
+
+    #[test]
+    fn a_primary_press_at_empty_air_refuses_nothing() {
+        let mut w = grass_floor_walker(1);
+        w.tick(&look(0.0, false));
+        w.drain_events();
+        w.tick(&TickInput {
+            primary: true,
+            ..TickInput::default()
+        });
+        assert!(refusals(&mut w).is_empty());
+    }
+
+    fn carrying(floor: Block, item: &str) -> Walker {
+        let mut w = floor_walker(8, floor);
+        w.clear_held_override();
+        w.state.hands = Some(ItemInstance { item: item.into() });
+        w.tick(&down(false, false));
+        w.drain_events();
+        w
+    }
+
+    #[test]
+    fn a_carried_item_with_no_use_on_the_target_refuses_once() {
+        for (floor, item) in [(Block::Stone, "seeds"), (Block::Grass, "dish")] {
+            let mut w = carrying(floor, item);
+            w.tick(&down(true, false));
+            assert_eq!(refusals(&mut w), [("use".to_string(), Reason::NothingHere)]);
+        }
+    }
+
+    #[test]
+    fn working_secondary_presses_add_no_refusal() {
+        // Tilling with the hoe, planting seeds, and picking up a loose item.
+        let mut w = grass_floor_walker(8);
+        w.tick(&down(true, false));
+        assert!(refusals(&mut w).is_empty());
+        w.clear_held_override();
+        w.state.hands = Some(seeds());
+        w.tick(&down(true, false));
+        assert!(refusals(&mut w).is_empty());
+        let (mut w, _) = facing_seeds();
+        w.drain_events();
+        w.tick(&pick_up());
+        assert!(refusals(&mut w).is_empty());
+    }
+
+    fn nothing_here(w: &mut Walker) -> Vec<String> {
+        w.drain_events()
+            .into_iter()
+            .filter_map(|e| match e {
+                GameEvent::ActionRefused {
+                    action,
+                    reason: Reason::NothingHere,
+                } => Some(action),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn till_refuses_nothing_here_only_when_it_does_nothing() {
+        // A planter side with a block over it: the rule matches, the till can't.
+        let mut w = floor_walker(8, Block::PlanterDirt);
+        w.world.set_block(0, 3, -1, Block::Air);
+        w.world.set_block(0, 4, -2, Block::Stone);
+        let aim = TickInput {
+            pitch: -1.0,
+            ..down(true, true)
+        };
+        w.tick(&aim);
+        assert_eq!(nothing_here(&mut w), ["till"]);
+        let mut w = grass_floor_walker(8);
+        w.tick(&down(true, true));
+        assert!(nothing_here(&mut w).is_empty());
+    }
+
+    #[test]
+    fn plant_refuses_nothing_here_only_when_no_seed_goes_in() {
+        let mut w = grass_floor_walker(8);
+        w.tick(&down(true, true));
+        w.drain_events();
+        // The rule matches on the held seeds, but the hands hold none.
+        w.set_held(HeldThing::Item("seeds".into()));
+        w.tick(&down(true, false));
+        assert_eq!(nothing_here(&mut w), ["plant"]);
+        w.clear_held_override();
+        w.state.hands = seed_hands();
+        w.tick(&down(true, false));
+        assert!(nothing_here(&mut w).is_empty());
+    }
+
+    #[test]
+    fn pick_refuses_nothing_here_for_an_immature_crop_only() {
+        let mut w = crop_walker(mature() - 1);
+        w.tick(&down(true, false));
+        assert_eq!(nothing_here(&mut w), ["pick"]);
+        let mut w = crop_walker(mature());
+        w.tick(&down(true, false));
+        assert!(nothing_here(&mut w).is_empty());
+        let mut w = flower_walker(Block::Dandelion);
+        w.tick(&down(true, false));
+        assert!(nothing_here(&mut w).is_empty());
+    }
+
+    #[test]
+    fn forage_miss_emits_no_refusal() {
+        let mut w = grass_walker(1_000_000);
+        w.tick(&look(0.0, false));
+        w.tick(&press_secondary());
+        assert!(nothing_here(&mut w).is_empty());
+    }
+
     #[test]
     fn tilling_a_planter_emits_planter_farmland() {
         let mut w = floor_walker(8, Block::PlanterDirt);
@@ -3362,7 +4326,11 @@ mod tests {
         let (mut w, _) = facing_seeds();
         w.state.hands = Some(seeds());
         w.tick(&pick_up());
-        assert!(w.drain_events().is_empty(), "full hands");
+        assert_eq!(
+            refusals(&mut w),
+            vec![("pickup".to_string(), Reason::HandsFull)],
+            "full hands"
+        );
         w.state.hands = None;
         w.tick(&pick_up());
         assert_eq!(
@@ -3893,10 +4861,14 @@ mod tests {
         let pos = w.player().pos;
         assert_eq!(
             dropped,
-            vec![("sword", pos, "death"), ("hoe", pos, "death")]
+            vec![
+                ("sword", pos, "death"),
+                ("hoe", pos, "death"),
+                ("fishing_rod", pos, "death")
+            ]
         );
         assert!(w.player_state().tool_belt.iter().all(Option::is_none));
-        assert_eq!(w.items().len(), 2);
+        assert_eq!(w.items().len(), 3);
         assert_eq!(w.player_state().held_thing(), HeldThing::Empty);
         w.respawn().unwrap();
         assert!(w.player_state().tool_belt.iter().all(Option::is_none));
@@ -4002,5 +4974,127 @@ mod tests {
         assert!(w.respawn().is_err());
         assert_eq!(w.player().pos, pos);
         assert!(w.drain_events().is_empty());
+    }
+
+    fn grass_region(x0: i32, z0: i32) -> Region {
+        let mut region = flat(x0, z0, 16, 3);
+        for z in 0..16 {
+            for x in 0..16 {
+                let i = region.index(x, 3, z);
+                region.blocks[i] = Block::Grass as u8;
+            }
+        }
+        region
+    }
+
+    /// A walker on grass built from `regions`, with a hoe in hand and seeds
+    /// lying 1.5 blocks ahead.
+    fn refusal_walker(regions: Vec<Region>) -> Walker {
+        let mut w = Walker::new([0.5, 5.0, 0.5]).unwrap();
+        for r in regions {
+            w.add_region(r);
+        }
+        for _ in 0..40 {
+            w.tick(&TickInput::default());
+        }
+        w.set_commands(crate::commands::default_registry().unwrap());
+        w.set_held(HeldThing::Tool("hoe".into()));
+        w.spawn_item(seeds(), [2.0, 5.62, 0.5]);
+        w
+    }
+
+    fn east_pick_up() -> TickInput {
+        TickInput {
+            yaw: std::f32::consts::FRAC_PI_2,
+            pitch: -0.75,
+            ..pick_up()
+        }
+    }
+
+    /// One tick of a session: the input, a command line to submit first, and
+    /// whether the input is a press that gets refused.
+    fn refusal_session() -> Vec<(TickInput, Option<&'static str>, bool)> {
+        let sky = TickInput {
+            secondary: true,
+            ..look(0.6, false)
+        };
+        vec![
+            (look(0.0, false), None, false),
+            (sky, None, true),                    // nothing_here
+            (far_floor(true, false), None, true), // too_far
+            (look(0.0, false), Some("give item seeds"), false),
+            (click(), None, true), // tools_stowed
+            (
+                TickInput {
+                    yaw: std::f32::consts::FRAC_PI_2,
+                    ..look(-0.75, false)
+                },
+                None,
+                false,
+            ),
+            (east_pick_up(), None, true), // hands_full
+            (look(0.0, false), None, false),
+        ]
+    }
+
+    /// Run the session; with `presses` false the refused presses are
+    /// released instead, tick for tick.
+    fn run_refusal_session(w: &mut Walker, presses: bool) -> Recording {
+        let mut rec = Recorder::new();
+        for (mut input, cmd, refused) in refusal_session() {
+            if refused && !presses {
+                input.primary = false;
+                input.secondary = false;
+            }
+            let cmds: Vec<String> = cmd.iter().map(|c| c.to_string()).collect();
+            rec.step(w, &input, &cmds);
+        }
+        rec.finish(w)
+    }
+
+    fn reasons(events: Vec<GameEvent>) -> Vec<&'static str> {
+        events
+            .into_iter()
+            .filter_map(|e| match e {
+                GameEvent::ActionRefused { reason, .. } => Some(reason.name()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn refusals_leave_the_world_hash_alone_and_replay_the_same() {
+        let one = || refusal_walker(vec![grass_region(-8, -8)]);
+        let mut with = one();
+        let rec = run_refusal_session(&mut with, true);
+        let mut without = one();
+        run_refusal_session(&mut without, false);
+        assert_eq!(with.world_hash(), without.world_hash());
+        let events = with.drain_events();
+        let expected = ["nothing_here", "too_far", "tools_stowed", "hands_full"];
+        assert_eq!(reasons(events.clone()), expected);
+        assert!(reasons(without.drain_events()).is_empty());
+        let mut again = one();
+        replay(&Recording::parse(&rec.to_text()).unwrap(), &mut again).unwrap();
+        assert_eq!(again.world_hash(), with.world_hash());
+        assert_eq!(again.drain_events(), events);
+    }
+
+    #[test]
+    fn overlapping_regions_agree_on_refusals() {
+        let sets = [
+            vec![grass_region(-8, -8), grass_region(8, -8)],
+            vec![grass_region(0, -8), grass_region(-8, -8)],
+            vec![grass_region(-8, -8)],
+        ];
+        let mut seen = Vec::new();
+        for regions in sets {
+            let mut w = refusal_walker(regions);
+            run_refusal_session(&mut w, true);
+            seen.push((w.world_hash(), w.drain_events()));
+        }
+        assert_eq!(seen[0], seen[1]);
+        assert_eq!(seen[0], seen[2]);
+        assert_eq!(reasons(seen[0].1.clone()).len(), 4);
     }
 }

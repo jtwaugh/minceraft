@@ -28,6 +28,8 @@ export const VERTEX_BYTES = 16;
 export const POS_SCALE = 1 / 16, UV_SCALE = 1 / 16, SHADE_SCALE = 1 / 128;
 // Shade multiplier per AO level (vertex byte 13).
 export const AO_SHADE = [1.0, 0.82, 0.68, 0.55];
+// Shade multiplier per face direction (top, bottom, +x, -x, +z, -z); FACES below uses it.
+export const FACE_SHADE = [1.0, 0.5, 0.8, 0.65, 0.9, 0.6];
 
 // Block ids (data/blocks.toml); names and colours come from legend().
 export const B = {
@@ -47,7 +49,7 @@ export const B = {
   test_waterlogged_plant: 68,
   thatch: 69, barrel: 70, plank_step: 71, drying_rack: 72, net: 73,
   counter: 74, plate_rack: 75, floe_ice: 76,
-  kelp_0: 77, kelp_1: 78, oyster: 79, scallop: 80, dock_planks: 81, dock_post: 82, chest: 83,
+  kelp_0: 77, kelp_1: 78, oyster: 79, scallop: 80, dock_planks: 81, dock_post: 82, chest: 83, lingon: 84, blabar: 85, smultron: 86, johannesort: 87,  smorblomma: 88, midsommarblomster: 89,
 };
 
 const flags = (ids) => { const a = new Uint8Array(256); for (const b of ids) a[b] = 1; return a; };
@@ -66,11 +68,11 @@ const SHAPES = {
   ground_cover: { lift: 1 / 16, tint: 'leaf' },
   pad: { lift: 1 / 16, tint: 'leaf' },
 };
-const SHAPE_OF = { [B.leaf_litter]: SHAPES.ground_cover, [B.lily_pad]: SHAPES.pad };
+const SHAPE_OF = { [B.leaf_litter]: SHAPES.ground_cover, [B.lingon]: SHAPES.ground_cover, [B.blabar]: SHAPES.ground_cover, [B.lily_pad]: SHAPES.pad };
 // Drawn as two crossed quads.
 export const CROSS = flags([B.tall_grass, B.fern, B.dead_bush, B.dandelion, B.rose, B.sugar_cane, B.brown_mushroom, B.red_mushroom,
   B.daisy, B.bluebell, B.marsh_orchid, B.tall_grass_double_lower, B.tall_grass_double_upper, B.dry_grass, B.dry_grass_tall_lower, B.dry_grass_tall_upper,
-  B.fern_double_lower, B.fern_double_upper, B.cattail_lower, B.cattail_upper, B.large_fern, B.broadleaf, B.cactus_flower, B.frost_grass, B.tulip_red, B.tulip_salmon, B.tulip_yellow, B.dune_grass_lower, B.dune_grass_upper,
+  B.fern_double_lower, B.fern_double_upper, B.cattail_lower, B.cattail_upper, B.large_fern, B.broadleaf, B.cactus_flower, B.frost_grass, B.tulip_red, B.tulip_salmon, B.tulip_yellow, B.dune_grass_lower, B.dune_grass_upper, B.smultron, B.johannesort,  B.smorblomma, B.midsommarblomster,
   B.wheat_0, B.wheat_1, B.wheat_2, B.wheat_3, B.wheat_4, B.wheat_5, B.wheat_6, B.wheat_7]);
 
 // Upper blocks of two-block plants.
@@ -87,15 +89,16 @@ const isIce = (b) => b === B.ice || b === B.floe_ice;
  * Meshing context: names, colours and biomes from the legend() JSON, plus
  * `faceLayer`, the texture layer of every block face (see faceLayers). The
  * page owns the texture array, so it builds the table and hands it over.
- * `variants` (see variantTable) lets grass tops and cross plants pick one of
+ * `frontLayer` (optional, 256 layers, one per block) replaces the +Z face's layer
+ * where it isn't NO_FRONT. `variants` (see variantTable) lets grass tops and cross plants pick one of
  * several tiles per block; without it every block uses its base layer.
  */
-export function legendContext(json, faceLayer = null, variants = null) {
+export function legendContext(json, faceLayer = null, variants = null, frontLayer = null) {
   const legend = JSON.parse(json);
   const COLORS = [], NAMES = [], BIOMES = [];
   for (const b of legend.blocks) { COLORS[b.id] = b.color; NAMES[b.id] = b.name; }
   for (const b of legend.biomes) BIOMES[b.id] = b;
-  return { legend, COLORS, NAMES, BIOMES, faceLayer, variants };
+  return { legend, COLORS, NAMES, BIOMES, faceLayer, variants, frontLayer };
 }
 
 /**
@@ -126,6 +129,8 @@ export function variantTable(layerNames, variants) {
   }
   return out;
 }
+/** `ctx.frontLayer` entry for a block with no +Z face override. */
+export const NO_FRONT = 0xFF;
 const layerOf = (ctx, b, dy, fast = false) => ctx.faceLayer[(fast ? 768 : 0) + b * 3 + (dy > 0 ? 0 : dy < 0 ? 2 : 1)];
 
 /**
@@ -272,7 +277,7 @@ function tintFor(ctx, b, grass, leaf, water, dry) {
     case B.water: return water ?? WHITE;
     case B.dry_grass: case B.dry_grass_tall_lower: case B.dry_grass_tall_upper:
     case B.dune_grass_lower: case B.dune_grass_upper: return dry ?? WHITE;
-    case B.oak_leaves: case B.leaf_litter: case B.lily_pad: case B.berry_bush: case B.bush: case B.jungle_bush: return leaf;
+    case B.oak_leaves: case B.leaf_litter: case B.lingon: case B.blabar: case B.lily_pad: case B.berry_bush: case B.bush: case B.jungle_bush: return leaf;
     case B.birch_leaves: return lerp3(leaf, ctx.COLORS[B.birch_leaves].map((v) => v / 255), 0.55);
     case B.spruce_leaves: return lerp3(leaf, ctx.COLORS[B.spruce_leaves].map((v) => v / 255), 0.7);
     default: return WHITE;
@@ -281,12 +286,12 @@ function tintFor(ctx, b, grass, leaf, water, dry) {
 
 // Faces: [normal, 4 corner offsets, shade]
 const FACES = [
-  { d: [0, 1, 0], c: [[0,1,0],[0,1,1],[1,1,1],[1,1,0]], s: 1.0 },   // top
-  { d: [0, -1, 0], c: [[0,0,0],[1,0,0],[1,0,1],[0,0,1]], s: 0.5 },  // bottom
-  { d: [1, 0, 0], c: [[1,0,0],[1,1,0],[1,1,1],[1,0,1]], s: 0.8 },   // +x
-  { d: [-1, 0, 0], c: [[0,0,0],[0,0,1],[0,1,1],[0,1,0]], s: 0.65 }, // -x
-  { d: [0, 0, 1], c: [[0,0,1],[1,0,1],[1,1,1],[0,1,1]], s: 0.9 },   // +z
-  { d: [0, 0, -1], c: [[0,0,0],[0,1,0],[1,1,0],[1,0,0]], s: 0.6 },  // -z
+  { d: [0, 1, 0], c: [[0,1,0],[0,1,1],[1,1,1],[1,1,0]], s: FACE_SHADE[0] },   // top
+  { d: [0, -1, 0], c: [[0,0,0],[1,0,0],[1,0,1],[0,0,1]], s: FACE_SHADE[1] },  // bottom
+  { d: [1, 0, 0], c: [[1,0,0],[1,1,0],[1,1,1],[1,0,1]], s: FACE_SHADE[2] },   // +x
+  { d: [-1, 0, 0], c: [[0,0,0],[0,0,1],[0,1,1],[0,1,0]], s: FACE_SHADE[3] }, // -x
+  { d: [0, 0, 1], c: [[0,0,1],[1,0,1],[1,1,1],[0,1,1]], s: FACE_SHADE[4] },   // +z
+  { d: [0, 0, -1], c: [[0,0,0],[0,1,0],[1,1,0],[1,0,0]], s: FACE_SHADE[5] },  // -z
 ];
 
 // Texture coords for a face corner: top/bottom map x,z; sides map the
@@ -561,6 +566,7 @@ export function meshBlocks(ctx, blocks, tints, size, pad = 0, { fast = false, or
         if (y === y0 && f.d[1] < 0) continue;
         const n = at(x + f.d[0], y + f.d[1], z + f.d[2]);
         let layer = layerOf(ctx, b, f.d[1], fast);
+        if (f.d[2] > 0 && ctx.frontLayer && ctx.frontLayer[b] !== NO_FRONT) layer = ctx.frontLayer[b];
         if (b === B.grass && f.d[1] > 0) layer = pickLayer(ctx, layer, origin[0] + x, y, origin[1] + z);
         // floe ice cracks vary by world (x, z) alone, the same on every face
         if (b === B.floe_ice) layer = pickLayer(ctx, layer, origin[0] + x, 0, origin[1] + z);
