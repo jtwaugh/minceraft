@@ -65,7 +65,9 @@ fn hundred_seeds_place_flora_only_where_allowed() {
             let i = ((z - z0) as u32 * w + (x - x0) as u32) as usize;
             let depth = u32::from(map.derived.water_depth[i]);
             assert_ne!(map.habitat[i], NO_HABITAT, "seed {seed} {x},{z}");
-            let h = &habitats.rules[usize::from(map.habitat[i])].id;
+            let h = &habitats.rules
+                [usize::from(crate::sea_flora_pass::flora_habitat(&map, &habitats, i))]
+            .id;
             assert!(e.habitats.iter().any(|id| habitats.rules[id.0].id == *h));
             assert!(e.bottom.contains(&map.derived.bottom_block[i]));
             assert!((e.depth_min..=e.depth_max).contains(&depth));
