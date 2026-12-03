@@ -25,7 +25,7 @@ const axes = (head) => ['x', 'y', 'z'].map((a) => `${head}.${a}`);
 const CLASSES = {
   player: [
     'mode', 'locked', 'prompt', 'hint', 'target.kind', 'belt.selected', ...BELT_SLOTS.map((n) => `belt.slot.${n}`),
-    'hands', 'health', 'hearts.full', 'hearts.half', 'hearts.empty', 'hud.selected', 'hud.hands', 'hud.ready', 'hud.stowed', 'phase',
+    'hands', 'health', 'hearts.full', 'hearts.half', 'hearts.empty', 'hud.selected', 'hud.hands', 'hud.ready', 'hud.stowed', 'hud.message', 'phase',
     // The last `layout` line's HUD geometry, which play.mjs already returns in player mode.
     'layout.scale', 'layout.problems', 'layout.belt.w', 'layout.belt.fraction', 'layout.belt.offcentre', 'layout.hud.height',
   ],
@@ -65,6 +65,7 @@ export function playerObservation(session) {
       hands: r('hud.hands'),
       ready: r('hud.ready'),
       stowed: r('hud.stowed'),
+      message: r('hud.message'),
       timer: { phase: r('phase'), digits: digitNames(secondsLeft).map((d) => d.slice(-1)).join('') },
     },
     target,
