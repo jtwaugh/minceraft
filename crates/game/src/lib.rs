@@ -71,5 +71,4 @@ pub mod wind_roughness_config;
 mod wind_roughness_tests;
 pub mod wind_shelter;
 pub mod wind_terrain;
-#[cfg(test)]
 mod wind_terrain_invariants;
