@@ -1,9 +1,13 @@
-//! Empty-hands interact on a raft chest opens its slot view:
-//! docs/design/cooking-stations.md Phase C, section 7.2 (withdraw).
+//! Empty-hands interact on a raft chest opens its slot view, and picking a
+//! slot withdraws it: docs/design/cooking-stations.md Phase C, section 7.2
+//! (withdraw) and section 8 (`item_taken`).
 
 use game::chests::{slot_count_from_data, LevelSupply};
+use game::commands::default_registry;
+use game::events::GameEvent;
 use game::input::TickInput;
 use game::items::ItemInstance;
+use game::replay::{replay, Recorder, Recording};
 use game::scene::{raft_scene, RaftScene};
 use game::walk::Walker;
 use terrain::Block;
@@ -138,6 +142,125 @@ fn empty_hands_open_a_stocked_chest_and_list_its_slots() {
     w.close_chest();
     assert_eq!(w.open_chest(), None);
     assert!(w.open_chest_slots().is_empty());
+}
+
+/// A raft-scene walker with `raw_beef`, `leather` and `feather` deposited
+/// in that order into its first chest, standing beside it with the chest
+/// view open, and the chest's cell.
+fn three_deposited() -> (Walker, [i32; 3]) {
+    let scene = raft_scene();
+    let cell = first(&scene, Block::Chest);
+    let mut w = Walker::in_raft_scene(scene.clone()).unwrap();
+    w.set_commands(default_registry().unwrap());
+    stand_beside(&mut w, &scene, cell, false);
+    for item in ["raw_beef", "leather", "feather"] {
+        w.submit_command(&format!("give item {item}"));
+        w.tick(&idle());
+        assert_eq!(w.hands().map(|h| h.item.as_str()), Some(item));
+        press(&mut w, cell);
+        assert_eq!(w.hands(), None);
+    }
+    press(&mut w, cell);
+    assert_eq!(w.open_chest(), Some(cell));
+    w.drain_events();
+    (w, cell)
+}
+
+fn pick(slot: u8) -> TickInput {
+    TickInput {
+        chest_slot: Some(slot),
+        ..idle()
+    }
+}
+
+#[test]
+fn picking_slot_1_takes_the_second_item_and_closes_the_view() {
+    let (mut w, cell) = three_deposited();
+    w.tick(&pick(1));
+    assert_eq!(w.hands().map(|h| h.item.as_str()), Some("leather"));
+    assert_eq!(w.open_chest(), None);
+    let mut left = w.chest_items();
+    left.sort();
+    assert_eq!(
+        left,
+        vec![
+            (cell, "feather".to_string()),
+            (cell, "raw_beef".to_string())
+        ]
+    );
+    let taken: Vec<_> = w
+        .drain_events()
+        .into_iter()
+        .filter(|e| matches!(e, GameEvent::ItemTaken { .. }))
+        .collect();
+    assert_eq!(
+        taken,
+        vec![GameEvent::ItemTaken {
+            item: "leather".into(),
+            chest: cell,
+            slot: 1,
+        }]
+    );
+    // Slot 1 is empty and the others kept their places.
+    press(&mut w, cell);
+    assert_eq!(w.open_chest(), None, "carrying stores, it does not open");
+    assert_eq!(w.hands(), None);
+    press(&mut w, cell);
+    let slots = w.open_chest_slots();
+    assert_eq!(slots[0].as_deref(), Some("raw_beef"));
+    assert_eq!(slots[1].as_deref(), Some("leather"));
+    assert_eq!(slots[2].as_deref(), Some("feather"));
+}
+
+#[test]
+fn an_empty_or_out_of_range_slot_does_nothing_and_close_takes_nothing() {
+    let (mut w, cell) = three_deposited();
+    let before = w.open_chest_slots();
+    for slot in [5, 200] {
+        w.tick(&pick(slot));
+        assert_eq!(w.open_chest(), Some(cell));
+        assert_eq!(w.hands(), None);
+        assert_eq!(w.open_chest_slots(), before);
+    }
+    w.tick(&TickInput {
+        chest_close: true,
+        ..idle()
+    });
+    assert_eq!(w.open_chest(), None);
+    assert_eq!(w.hands(), None);
+    let stored = w.chest_items().len();
+    assert_eq!(stored, 3);
+    assert!(!w
+        .drain_events()
+        .iter()
+        .any(|e| matches!(e, GameEvent::ItemTaken { .. })));
+    // With the view closed a pick does nothing.
+    w.tick(&pick(0));
+    assert_eq!(w.hands(), None);
+    assert_eq!(w.chest_items().len(), 3);
+}
+
+#[test]
+fn a_replay_that_withdraws_is_deterministic() {
+    let mut rec = Recorder::new();
+    let (mut w, _) = three_deposited();
+    rec.step(&mut w, &idle(), &[]);
+    rec.step(&mut w, &pick(1), &[]);
+    rec.step(&mut w, &idle(), &[]);
+    assert_eq!(w.hands().map(|h| h.item.as_str()), Some("leather"));
+    let text = rec.finish(&w).to_text();
+    assert!(text.contains("chest=1}"));
+    let parsed = Recording::parse(&text).unwrap();
+    let hashes: Vec<u64> = (0..2)
+        .map(|_| {
+            let (mut r, _) = three_deposited();
+            replay(&parsed, &mut r).unwrap();
+            assert_eq!(r.hands().map(|h| h.item.as_str()), Some("leather"));
+            r.world_hash()
+        })
+        .collect();
+    assert_eq!(hashes[0], hashes[1]);
+    assert_eq!(hashes[0], w.world_hash());
 }
 
 #[test]

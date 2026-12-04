@@ -303,6 +303,9 @@ fn describe_event(e: &GameEvent) -> String {
         GameEvent::ItemStored { item, chest, slot } => {
             format!("item_stored item={item} chest={} slot={slot}", pos(chest))
         }
+        GameEvent::ItemTaken { item, chest, slot } => {
+            format!("item_taken item={item} chest={} slot={slot}", pos(chest))
+        }
         GameEvent::ChestRestocked { chest, items } => {
             format!(
                 "chest_restocked chest={} items={}",
