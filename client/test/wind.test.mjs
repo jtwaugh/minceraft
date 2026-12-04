@@ -29,7 +29,7 @@ const near = (a, b, what) => assert.ok(Math.abs(a - b) <= 1e-9, `${what}: ${a} v
 test('wasm wind matches native values', () => {
   for (const [seed, x, z, t, dx, dz, s] of NATIVE) {
     const w = new Wind(BigInt(seed));
-    const [gx, gz] = w.at(x, z, t);
+    const [gx, gz] = w.at(x, w.surface_height(x, z), z, t);
     near(gx, dx, `dx seed ${seed} at ${x},${z},${t}`);
     near(gz, dz, `dz seed ${seed} at ${x},${z},${t}`);
     near(w.strength(gx, gz), s, `strength seed ${seed}`);
