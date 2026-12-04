@@ -36,7 +36,7 @@ impl Wind {
         Wind::with_height_cells(seed, cfg, rough, HEIGHT_CELLS)
     }
 
-    fn with_height_cells(
+    pub(crate) fn with_height_cells(
         seed: u64,
         cfg: WindConfig,
         rough: &RoughnessConfig,
