@@ -1205,6 +1205,11 @@ impl Walker {
         self.fish.set_stock(stock);
     }
 
+    /// What is left of today's fish stock.
+    pub fn fish_stock(&self) -> u32 {
+        self.fish.stock()
+    }
+
     pub fn fish(&self) -> &FishStore {
         self.fish.store()
     }
