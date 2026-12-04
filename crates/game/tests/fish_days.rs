@@ -85,6 +85,7 @@ fn run() -> Vec<Vec<(EntityId, [f64; 3])>> {
     let fish = Fish::shipped();
     let mut fw = FishWorld::default_from_data(SEED, 1000).unwrap();
     let mut seen: Vec<EntityId> = Vec::new();
+    let mut squid_seen = 0;
     let mut spawn_ticks = Vec::new();
     let mut trace = Vec::new();
     for tick in 0..TICKS {
@@ -94,11 +95,16 @@ fn run() -> Vec<Vec<(EntityId, [f64; 3])>> {
         fw.tick(tick, anchor, &player, &world, |x, z| {
             streamer.fish_column(x, z)
         });
-        let new: Vec<&FishEntity> = fw
+        let (new_squid, new): (Vec<&FishEntity>, Vec<&FishEntity>) = fw
             .store()
             .iter()
             .filter(|f| !seen.contains(&f.id))
-            .collect();
+            .partition(|f| f.species == "squid");
+        if !new_squid.is_empty() {
+            assert!(fw.is_phase_change(tick), "squid spawned at tick {tick}");
+            seen.extend(new_squid.iter().map(|f| f.id));
+            squid_seen += new_squid.len();
+        }
         if !new.is_empty() {
             assert!(fw.is_phase_change(tick), "fish spawned at tick {tick}");
             assert!(new.len() as u32 <= day_stock, "tick {tick}: over the stock");
@@ -117,8 +123,18 @@ fn run() -> Vec<Vec<(EntityId, [f64; 3])>> {
         let near = fw
             .store()
             .iter()
+            .filter(|f| f.species != "squid")
             .filter(|f| (f.pos[0] - anchor[0]).hypot(f.pos[2] - anchor[1]) <= config.target_radius)
             .count() as u32;
+        let near_squid = fw
+            .store()
+            .iter()
+            .filter(|f| f.species == "squid")
+            .filter(|f| (f.pos[0] - anchor[0]).hypot(f.pos[2] - anchor[1]) <= config.target_radius)
+            .count() as u32;
+        if fw.is_phase_change(tick) {
+            assert!(near_squid <= 5, "tick {tick}: {near_squid} squid");
+        }
         // Only the top-up is capped; fish spawned in the ring can swim in later.
         if fw.is_phase_change(tick) {
             assert!(near <= config.target_count, "tick {tick}: {near} fish");
@@ -136,6 +152,7 @@ fn run() -> Vec<Vec<(EntityId, [f64; 3])>> {
     // Fish that wander out of the target radius are topped up on later days.
     assert_eq!(spawn_ticks.first(), Some(&0), "{spawn_ticks:?}");
     assert!(spawn_ticks.len() >= 2, "{spawn_ticks:?}");
+    assert!(squid_seen >= 1, "no squid spawned");
     assert!(seen.len() >= 6, "only {} fish spawned", seen.len());
     trace
 }
