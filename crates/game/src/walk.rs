@@ -930,6 +930,8 @@ impl Walker {
                 interact: false,
                 drop: false,
                 tool_slot: None,
+                chest_slot: None,
+                chest_close: false,
                 ..*input
             };
             &silenced
@@ -959,6 +961,7 @@ impl Walker {
                 self.refuse("select", Reason::HandsFull);
             }
         }
+        self.use_chest_view(input);
         let hands_were_empty = self.state.hands.is_none();
         let rod_in_hand = self.held() == HeldThing::Tool("fishing_rod".into());
         match &mut self.floating {
@@ -1659,6 +1662,30 @@ impl Walker {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A pick in the open chest view moves an occupied slot's item into empty
+    /// hands and closes the view; an empty or out-of-range slot does nothing.
+    /// `chest_close` closes the view without taking.
+    fn use_chest_view(&mut self, input: &TickInput) {
+        let Some(cell) = self.open_chest else {
+            return;
+        };
+        if let (Some(slot), None) = (input.chest_slot, &self.state.hands) {
+            let slot = usize::from(slot);
+            if let Some(item) = self.chests.take_slot(cell, slot) {
+                self.events.push(GameEvent::ItemTaken {
+                    item: item.item.clone(),
+                    chest: cell,
+                    slot,
+                });
+                self.state.hands = Some(item);
+                self.open_chest = None;
+            }
+        }
+        if input.chest_close {
+            self.open_chest = None;
         }
     }
 

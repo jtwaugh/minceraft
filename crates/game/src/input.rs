@@ -28,6 +28,10 @@ pub struct TickInput {
     /// Pressed since last tick.
     pub drop: bool,
     pub tool_slot: Option<u8>,
+    /// A slot picked in the open chest view (cooking-stations 7.2).
+    pub chest_slot: Option<u8>,
+    /// The open chest view was dismissed.
+    pub chest_close: bool,
     /// Edge: a second forward press arrived within the double-tap window and
     /// forward is still held. The sim owns the sprint state.
     pub sprint: bool,
@@ -86,6 +90,8 @@ pub struct InputAccumulator {
     interact: Latch,
     drop: Latch,
     tool_slot: Option<u8>,
+    chest_slot: Option<u8>,
+    chest_close: bool,
     /// Ticks drained since the last forward press edge; `None` before the first.
     since_forward_press: Option<u32>,
     double_tap: bool,
@@ -169,6 +175,16 @@ impl InputAccumulator {
         self.tool_slot = Some(slot);
     }
 
+    /// Pick a slot in the open chest view; the latest pick before the tick wins.
+    pub fn pick_chest_slot(&mut self, slot: u8) {
+        self.chest_slot = Some(slot);
+    }
+
+    /// Dismiss the open chest view.
+    pub fn close_chest(&mut self) {
+        self.chest_close = true;
+    }
+
     /// Produce this tick's input. Held values stay; edges are consumed.
     pub fn drain(&mut self) -> TickInput {
         let sprint = std::mem::take(&mut self.double_tap) && self.move_forward > 0.0;
@@ -187,6 +203,8 @@ impl InputAccumulator {
             interact: self.interact.take(),
             drop: self.drop.take(),
             tool_slot: self.tool_slot.take(),
+            chest_slot: self.chest_slot.take(),
+            chest_close: std::mem::take(&mut self.chest_close),
         }
     }
 }
@@ -265,6 +283,18 @@ mod tests {
         let t = a.drain();
         assert!(!t.interact && !t.drop);
         assert_eq!(t.tool_slot, None);
+    }
+
+    #[test]
+    fn chest_pick_and_close_latch() {
+        let mut a = InputAccumulator::new();
+        a.pick_chest_slot(3);
+        a.pick_chest_slot(1);
+        a.close_chest();
+        let t = a.drain();
+        assert_eq!((t.chest_slot, t.chest_close), (Some(1), true));
+        let t = a.drain();
+        assert_eq!((t.chest_slot, t.chest_close), (None, false));
     }
 
     /// Forward held (or not) as the sampler would set it, then a press.

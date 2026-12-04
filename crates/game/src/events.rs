@@ -64,6 +64,13 @@ pub enum GameEvent {
         chest: [i32; 3],
         slot: usize,
     },
+    /// An item was picked out of the open chest view into the hands. `chest`
+    /// is the chest's raft-local cell and `slot` the slot it left.
+    ItemTaken {
+        item: String,
+        chest: [i32; 3],
+        slot: usize,
+    },
     /// A gathering start put `items` (one name per item added) into the
     /// chest at raft-local cell `chest`.
     ChestRestocked { chest: [i32; 3], items: Vec<String> },
