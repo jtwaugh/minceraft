@@ -5,12 +5,13 @@ scope: game
 source: "#1788"
 superseded_by: ""
 phases:
-  A: todo
+  A: done
   B: todo
 ---
 
 ## Current state
 
+- **Phase A done (plan #2350).** `Wind::at(x, y, z, ticks)` applies `terrain_wind` (PR #2383), the `game-web` export and client pass `y` (PR #2385), behaviour tests on a real seed (PR #2386) and determinism, continuity and unchanged-world tests (PR #2387) have landed. The bullets below pre-date this and describe the code before Phase A; the breeze, Phase B texture and readout lines are still not built.
 Checked against `master` (1c91663).
 
 - **Wind is built.** `docs/design/wind.md` has both phases `done`: `crates/game/src/wind_field.rs` (`Wind::at(x, z, ticks)`), `wind_front.rs`, `wind_gust.rs`, `data/wind.toml`, the `game-web` `Wind` export (`crates/game-web/src/lib.rs`), and the client sway, readout and pin (`client/windstate.js`, `sway.js`, `windreadout.js`). `docs/design/biome-roughness-wind.md` Phase A has also landed in `Wind::at` (`wind_roughness*.rs`, `wind_drag.rs`).
