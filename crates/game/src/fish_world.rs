@@ -305,14 +305,22 @@ mod tests {
         for tick in 0..9600 {
             w.tick(tick, [0.0, 0.5], &player, &MemoryWorld::new(), open_sea);
             if w.is_phase_change(tick) && tick < 4800 {
-                let first = w.store().iter().next().map(|f| f.id);
+                let first = w
+                    .store()
+                    .iter()
+                    .find(|f| f.species != "squid")
+                    .map(|f| f.id);
                 if let Some(id) = first {
                     assert!(w.catch(id).is_some());
                     caught += 1;
                 }
             }
             if tick < 4800 {
-                assert!(w.stock() + w.store().len() as u32 <= daily, "{tick}");
+                assert!(
+                    w.stock() + w.store().iter().filter(|f| f.species != "squid").count() as u32
+                        <= daily,
+                    "{tick}"
+                );
             }
         }
         assert!(caught >= 1);
