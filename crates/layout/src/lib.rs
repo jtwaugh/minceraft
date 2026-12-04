@@ -288,7 +288,7 @@ impl ProtectedMask for Exclusions {
 }
 
 mod builder;
-pub use builder::{build_layout, default_v0_level};
+pub use builder::{build_layout, build_layout_from_file, default_v0_level};
 mod cache;
 pub use cache::{CacheChange, RegionCache};
 mod channel;

@@ -152,3 +152,46 @@ fn overlapping_regions_agree_on_a_built_layout() {
         }
     }
 }
+
+fn file_with(climate: Option<crate::LevelClimate>) -> LevelFile {
+    let level = default_v0_level(7);
+    LevelFile {
+        world: WorldConfig { seed: 7 },
+        levels: vec![level],
+        route: None,
+        climate,
+    }
+}
+
+fn climate(sea_ice_band: bool) -> Option<crate::LevelClimate> {
+    Some(crate::LevelClimate {
+        temp_start: -0.25,
+        temp_end: 0.15,
+        sea_ice_band,
+    })
+}
+
+#[test]
+fn file_without_climate_or_key_has_band() {
+    assert!(build_layout_from_file(&file_with(None)).sea_ice_band);
+    let f = LevelFile::from_toml(
+        "[world]\nseed = 7\nsea_level = 64\n\n[[level]]\nid = \"a\"\nweek = 1\n\
+         anchorage = [0, 0]\nisland_center = [28, 6]\nspawn_water_radius = 8.0\n\n\
+         [climate]\ntemp_start = -0.25\ntemp_end = 0.15\n",
+    )
+    .unwrap();
+    assert!(build_layout_from_file(&f).sea_ice_band);
+}
+
+#[test]
+fn file_with_band_false_matches_hard_edge_layout() {
+    let f = file_with(climate(false));
+    let got = build_layout_from_file(&f);
+    let mut want = build_layout(&f.world, &f.levels);
+    want.sea_ice_band = false;
+    assert_eq!(got, want);
+    let a = got.generate_region(-40, -40, 96, 96, true);
+    let b = want.generate_region(-40, -40, 96, 96, true);
+    assert_eq!(a.blocks, b.blocks);
+    assert!(build_layout_from_file(&file_with(climate(true))).sea_ice_band);
+}
