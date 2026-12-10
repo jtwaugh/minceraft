@@ -45,6 +45,7 @@ import { createWindState } from './windstate.js';
 import { formatWind } from './windreadout.js';
 import { mountHud } from './hud.js';
 import { mountInventory } from './inventoryui.js';
+import { mountChest } from './chestui.js';
 import { mountDeath } from './deathui.js';
 import { mountHint, hintScale } from './hintui.js';
 import { mountCue } from './cueui.js';
@@ -442,6 +443,7 @@ const models = createModelDrawer(gl, tileset, SCENE_TEXTURES);
 mountPanelStyle(document, tileset, '#overlay, #console-input');
 const hud = mountHud(document, tileset);
 const inventoryView = mountInventory(document, tileset);
+const chestView = mountChest(document, tileset, document.body, globalThis, (i) => input.chestPick(i));
 
 // With MSAA, cutout edges use alpha-to-coverage on a sharpened alpha so distant
 // leaves fade to partial coverage instead of popping in and out; without it the
@@ -722,6 +724,7 @@ function render(now) {
   drawParticles(mvp, particles, { yaw }, daylightFactor(day));
   if (!flying) drawHeld(proj);
   inventoryView.update(controller.state.inventory, controller.state.belt);
+  chestView.update(controller.state.chest);
   deathView.update(controller.state.dead);
   hud.update(flying ? { ...controller.state.hud, crosshair: false } : controller.state.hud);
   hint.update(input.locked);
