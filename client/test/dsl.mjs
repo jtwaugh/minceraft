@@ -35,6 +35,7 @@
 //   stock <n>                   set what is left of today's fish stock (0: no fish will bite until the daily reset)
 //   face animal|fish            turn to look at the first animal or fish (a mousemove)
 //   approach animal             teleport next to the first animal (it flees; reach is short)
+//   pick chest <n>              queue a pick of slot n (from 1) of the open chest; ends chest mode and relocks
 //   held <held>                 what the player holds: empty, tool:hoe, item:seeds
 //   drop <n>                    teleport n blocks up, to fall back and take fall damage
 //   stand field                 teleport onto the raft scene's field and look straight down
@@ -43,6 +44,7 @@
 //   stand deck                  teleport onto the raft's deck, a cell south of the helm, level gaze
 //   stand counter               teleport onto the deck cell beside the raft's first counter (wherever the raft
 //                               is now), looking at the counter's top
+//   stand chest                 the same for the raft's first chest, on its +Z side
 //   place flower dandelion|rose   put that flower on the raft scene's field, in the cell the player
 //                               looks at after `stand field`; `place tall_grass` puts tall grass there,
 //                               `place air` clears it again
@@ -70,7 +72,7 @@
 // meshed plus remeshed, chunks the sim loaded as in the controller's `regions.chunks`, and vertices uploaded
 // over all mesh kinds: each meshed region joins the upload queue of client/uploadqueue.js, budget
 // UPLOAD_VERTS_PER_FRAME, and counts in the frame the queue lets it through, as in scene.js), render.faults (stream only: crack faults client/meshcheck.js finds in the `opaque` part of
-// every region meshed or remeshed since the case began; 0 when the meshes have no cracks), mode (fly|walk|console|inventory|death; death while the player is dead), console.last (last command output line, or none),
+// every region meshed or remeshed since the case began; 0 when the meshes have no cracks), mode (fly|walk|console|inventory|chest|death; death while the player is dead), console.last (last command output line, or none),
 // console.lines (output lines so far), console.text (the box), cheated, time (time of day, 0..1), time.frozen, sun.x|y|z (unit vector toward the sun this frame, time of day plus alpha), daylight (scene brightness this frame), locked, prompt (the click cue text, "Click to play", while the game waits for a click, else null; `expect prompt = none` tests for null), hint (open|folded: the controls hint panel), ticks, alpha, yaw, pitch, eye.x|y|z,
 // moved (distance since mark), moved.x|y|z, lock_requests, target.kind
 // (none|block|entity), target.id, target.face, rule.primary|secondary|last
@@ -81,6 +83,7 @@
 // field.ground and field.crop (block names at the field's middle tile, or air),
 // flower.block (block name in the cell `place` filled, or air),
 // planter.ground and planter.crop (the same for the first planter),
+// chest.open (the open chest's raft-local cell `x,y,z`, or none), chest.slot.<n> (the item in slot n of the open chest, counting from 1, or none),
 // station.count (items on raft stations), station.item counter (the item on the raft's first counter, or none),
 // driving (true|false: the player is steering the raft), raft.heading (radians), raft.x|z (raft offset from rest), raft.moved (the raft's distance since mark),
 // sprinting (true|false: the player is sprinting), fov (vertical field of view in degrees, eased while sprinting), health (half-hearts, as the HUD shows it), hearts.full|half|empty, hud.selected, hud.hands, hud.ready (the selected tool when the hands are empty, or none), hud.stowed (true|false: the hands are full, so the tools are stowed), hud.pulse (the hands-frame pulse, 0..1: 1 on the frame a belt key moves the selection while carrying, falling to 0 over 0.4 s; 0 when idle), hud.message (the message line's text, empty when none shows: `expect hud.message =`), phase (gathering|service), phase.left (whole seconds),
@@ -265,11 +268,20 @@ function flowerCell(w) {
   return [fx + m, w.scene.field_y + 1, fz + m];
 }
 
+/** The raft-local cell of the raft scene's first chest (z, then x, then y order of the block array). */
+function chestCell(w) {
+  const blocks = w.scene.raft_blocks(), size = w.scene.size;
+  const at = blocks.indexOf(B.chest);
+  if (at < 0) throw new Error('the raft scene has no chest');
+  const col = Math.floor(at / 128);
+  return [w.scene.min + (col % size), at % 128, w.scene.min + Math.floor(col / size)];
+}
+
 function read(w, path) {
   const s = w.controller.state;
   const d = s.eye.map((v, i) => v - w.mark[i]);
   const axis = { x: 0, y: 1, z: 2 };
-  if (path === 'mode') return w.input.dead ? 'death' : w.input.console ? 'console' : w.input.inventory ? 'inventory' : s.flying ? 'fly' : 'walk';
+  if (path === 'mode') return w.input.dead ? 'death' : w.input.console ? 'console' : w.input.inventory ? 'inventory' : w.input.chest ? 'chest' : s.flying ? 'fly' : 'walk';
   if (path.startsWith('console.') || path === 'cheated') {
     w.output.push(...w.walk.drain_command_output());
     if (path === 'cheated') return w.walk.cheated();
@@ -337,6 +349,8 @@ function read(w, path) {
   if (['ticks', 'alpha', 'yaw', 'pitch', 'fov', 'underwater'].includes(path)) return s[path];
   if (path === 'belt.selected') return s.belt.selected;
   if (/^belt\.slot\.[1-9]$/.test(path)) return s.belt.slots[+path.slice(-1) - 1] ?? 'none';
+  if (path === 'chest.open') return s.chest ? s.chest.cell.join(',') : 'none';
+  if (/^chest\.slot\.\d+$/.test(path)) return s.chest?.slots[+path.slice(11) - 1] ?? 'none';
   if (path === 'hands') return s.belt.hands ?? 'none';
   if (path === 'held') return s.belt.held;
   if (path === 'hands.swing') return s.belt.swing;
@@ -521,11 +535,12 @@ function step(w, { op, args }) {
       return;
     }
     case 'stand': {
-      if (!['field', 'planter', 'helm', 'deck', 'counter'].includes(args[0]) || !w.scene) throw new Error('stand field|planter|helm|deck|counter (raft scene only)');
-      if (args[0] === 'counter') {
-        const [cx, cy, cz] = w.scene.counter;
+      if (!['field', 'planter', 'helm', 'deck', 'counter', 'chest'].includes(args[0]) || !w.scene) throw new Error('stand field|planter|helm|deck|counter|chest (raft scene only)');
+      if (args[0] === 'counter' || args[0] === 'chest') {
+        const [cx, cy, cz] = args[0] === 'chest' ? chestCell(w) : w.scene.counter;
         const at = (x, y, z) => raftPoint(w, x, y, z);
-        const [sx, sy, sz] = at(cx + 0.5, cy + 1, cz - 0.5);
+        const chest = args[0] === 'chest'; // a chest's +Z face is free deck, level with the chest's cell
+        const [sx, sy, sz] = at(cx + 0.5, cy + (chest ? 0 : 1), cz + (chest ? 1.5 : -0.5));
         w.walk.teleport(sx, sy, sz);
         w.controller.frame(0.05);
         const eye = w.walk.eye(1), [tx, ty, tz] = at(cx + 0.5, cy + 1, cz + 0.5);
@@ -603,6 +618,11 @@ function step(w, { op, args }) {
         try { step(w, { op: 'expect', args }); return; } catch { w.controller.frame(0.1); }
       }
       return step(w, { op: 'expect', args });
+    }
+    case 'pick': {
+      if (args[0] !== 'chest' || !w.input.chest) throw new Error('pick chest <n> (chest mode only)');
+      w.input.chestPick(+args[1] - 1);
+      return;
     }
     case 'held': w.walk.set_held(args[0]); return;
     case 'reduced':

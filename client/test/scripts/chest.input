@@ -1,0 +1,56 @@
+# The chest view (docs/design/cooking-stations.md 7.2): a client mode like the
+# inventory, with the sim ticking on and a pick or Escape ending it.
+
+case interacting with a stocked chest opens its slots, a pick takes one
+start walk raft debug
+click
+lock
+stand chest
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+expect hands = raw_beef
+press KeyE
+frame 50 x2
+expect hands = none
+expect event item_stored
+press KeyE
+frame 50 x2
+expect mode = chest
+expect locked = false
+expect chest.slot.1 = raw_beef
+expect chest.slot.99 = none
+mark
+down KeyW
+frame 50 x4
+up KeyW
+expect moved < 0.1
+pick chest 1
+frame 50 x2
+expect mode = walk
+expect hands = raw_beef
+expect chest.open = none
+expect lock_requests = 3
+
+case escape closes the chest without taking
+start walk raft debug
+click
+lock
+stand chest
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+expect hands = raw_beef
+press KeyE
+frame 50 x2
+press KeyE
+frame 50 x2
+expect mode = chest
+press Escape
+frame 50 x2
+expect mode = walk
+expect hands = none

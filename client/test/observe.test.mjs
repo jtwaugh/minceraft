@@ -20,7 +20,7 @@ function documentedPaths() {
 }
 
 test('every documented path is classified', () => {
-  const paths = documentedPaths().flatMap((p) => (p.includes('<1-5>') ? [1, 2, 3, 4, 5].map((n) => p.replace('<1-5>', n)) : [p]));
+  const paths = documentedPaths().flatMap((p) => (p.includes('<1-5>') ? [1, 2, 3, 4, 5].map((n) => p.replace('<1-5>', n)) : [p.replace('<n>', 1)]));
   assert.ok(paths.length > 40, `parsed ${paths.length} paths`);
   assert.deepEqual(paths.filter((p) => !(p in PATHS)), []);
 });

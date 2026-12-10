@@ -11,6 +11,10 @@
 //   input.closeConsole({ submitted })  leave console mode; submitted re-requests pointer lock
 //   input.inventory  true while the inventory view is open (docs/design/ui-art-and-inventory.md note 8)
 //   input.closeInventory({ relock })  leave inventory mode; relock re-requests pointer lock
+//   input.chest  true while the chest view is open (docs/design/cooking-stations.md 7.2)
+//   input.openChest()  enter chest mode: drop held inputs and release the pointer
+//   input.chestPick(slot)  queue `chest_slot` for the next tick, end the mode and relock
+//   input.closeChest({ relock })  queue `chest_close`, end the mode; Escape does this without relock
 //   input.dead  true while the death screen is up (docs/design/player-death.md Phase B)
 //   input.setDead(bool)  enter death mode: drop held inputs, release the pointer, ignore key,
 //                        mouse and wheel events, and do not relock on a click
@@ -38,6 +42,7 @@ export function attachInput({ sampler, canvas, document, window, debug = false }
   let locked = false;
   let consoleOpen = false;
   let inventoryOpen = false;
+  let chestOpen = false;
   let dead = false;
   const cleanups = [];
   const on = (target, type, fn, opts) => {
@@ -49,7 +54,7 @@ export function attachInput({ sampler, canvas, document, window, debug = false }
   const release = () => sampler.clear_held();
 
   on(canvas, 'click', () => {
-    if (!locked && !inventoryOpen && !dead) canvas.requestPointerLock();
+    if (!locked && !inventoryOpen && !chestOpen && !dead) canvas.requestPointerLock();
   });
 
   // Escape (and any other way out) arrives here, as the browser owns that key.
@@ -68,8 +73,27 @@ export function attachInput({ sampler, canvas, document, window, debug = false }
     if (relock) canvas.requestPointerLock();
   };
 
+  // A pick or a close is queued for the next tick; the sim ends the chest view itself.
+  const endChest = ({ relock }) => {
+    chestOpen = false;
+    release();
+    if (relock) canvas.requestPointerLock();
+  };
+  const closeChest = ({ relock = false } = {}) => {
+    if (!chestOpen) return;
+    sampler.close_chest();
+    endChest({ relock });
+  };
+
   on(document, 'keydown', (e) => {
     if (dead) return;
+    if (chestOpen) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        closeChest();
+      }
+      return;
+    }
     if (inventoryOpen) {
       // the pointer is already free, so Escape reaches the page
       if (e.code === 'Escape' || sampler.is_inventory_key(e.code)) {
@@ -78,43 +102,43 @@ export function attachInput({ sampler, canvas, document, window, debug = false }
       }
       return;
     }
-    if (locked && !consoleOpen && sampler.is_inventory_key(e.code)) {
+    if (locked && !consoleOpen && !chestOpen && sampler.is_inventory_key(e.code)) {
       e.preventDefault();
       inventoryOpen = true;
       release();
       document.exitPointerLock?.();
       return;
     }
-    if (debug && locked && !consoleOpen && e.code === 'Backquote') {
+    if (debug && locked && !consoleOpen && !chestOpen && e.code === 'Backquote') {
       e.preventDefault();
       consoleOpen = true;
       release();
       document.exitPointerLock?.();
       return;
     }
-    if (!locked || consoleOpen || inventoryOpen || dead) return;
+    if (!locked || consoleOpen || inventoryOpen || chestOpen || dead) return;
     e.preventDefault();
     if (!e.repeat) sampler.key_down(e.code);
   });
   on(document, 'keyup', (e) => {
-    if (!locked || consoleOpen || inventoryOpen || dead) return;
+    if (!locked || consoleOpen || inventoryOpen || chestOpen || dead) return;
     e.preventDefault();
     sampler.key_up(e.code);
   });
 
   on(document, 'mousedown', (e) => {
     const key = MOUSE_KEYS[e.button];
-    if (locked && !consoleOpen && !inventoryOpen && !dead && key) sampler.key_down(key);
+    if (locked && !consoleOpen && !inventoryOpen && !chestOpen && !dead && key) sampler.key_down(key);
   });
   on(document, 'mouseup', (e) => {
     const key = MOUSE_KEYS[e.button];
-    if (locked && !consoleOpen && !inventoryOpen && !dead && key) sampler.key_up(key);
+    if (locked && !consoleOpen && !inventoryOpen && !chestOpen && !dead && key) sampler.key_up(key);
   });
   on(document, 'mousemove', (e) => {
-    if (locked && !consoleOpen && !inventoryOpen) sampler.mouse_move(e.movementX, e.movementY);
+    if (locked && !consoleOpen && !inventoryOpen && !chestOpen) sampler.mouse_move(e.movementX, e.movementY);
   });
   on(document, 'wheel', (e) => {
-    if (!locked || consoleOpen || inventoryOpen || dead) return;
+    if (!locked || consoleOpen || inventoryOpen || chestOpen || dead) return;
     e.preventDefault();
     sampler.wheel(e.deltaY);
   }, { passive: false }); // document wheel listeners default to passive
@@ -134,6 +158,21 @@ export function attachInput({ sampler, canvas, document, window, debug = false }
       return inventoryOpen;
     },
     closeInventory,
+    get chest() {
+      return chestOpen;
+    },
+    openChest() {
+      if (chestOpen || dead) return;
+      chestOpen = true;
+      release();
+      document.exitPointerLock?.();
+    },
+    chestPick(slot) {
+      if (!chestOpen) return;
+      sampler.pick_chest_slot(slot);
+      endChest({ relock: true });
+    },
+    closeChest,
     get dead() {
       return dead;
     },
@@ -143,6 +182,7 @@ export function attachInput({ sampler, canvas, document, window, debug = false }
       if (!dead) return;
       consoleOpen = false;
       inventoryOpen = false;
+      chestOpen = false;
       release();
       document.exitPointerLock?.();
     },

@@ -10,6 +10,8 @@
 //   c.submitConsole(line)  queue the line on the walk, close the console, relock the pointer
 //   c.closeConsole()       close the console without submitting; the pointer stays unlocked
 //   state.inventory        true while the inventory view is open; the sim ticks on with neutral input
+//   state.chest            null, or { cell, slots } while a chest view is open (walk.chest_open); slots are item
+//                          names, null when empty. Input is dropped and the sim ticks on, as for the inventory
 //   state.dead             true while the player is dead (walk.dead()); input is dropped and ignored
 //   c.respawn()            while dead, queue the `respawn` command on the walk, leave the death mode and
 //                          ask for the pointer again; does nothing while alive
@@ -62,12 +64,12 @@ const PULSE_SECONDS = 0.4;
 export function createController({ input, walk, fly, clock, document, flying = false, stream = null, sprintFov = { base: 70, extra: 0, seconds: 1 }, messages = null }) {
   const regions = stream && createStream(stream);
   let followed = null;
-  const state = { flying, inventory: false, dead: false, ticks: 0, alpha: 0, eye: [0, 0, 0], yaw: 0, pitch: 0, fov: sprintFov.base, aim: null, belt: null, hud: null, underwater: false, day: null, events: [], particles: [], particleCount: 0 };
+  const state = { flying, inventory: false, chest: null, dead: false, ticks: 0, alpha: 0, eye: [0, 0, 0], yaw: 0, pitch: 0, fov: sprintFov.base, aim: null, belt: null, hud: null, underwater: false, day: null, events: [], particles: [], particleCount: 0 };
   const particles = createParticles();
   const message = messages && createMessage(messages);
 
   const onKey = (e) => {
-    if (e.code !== 'KeyF' || e.repeat || !input.locked || input.console || input.inventory) return;
+    if (e.code !== 'KeyF' || e.repeat || !input.locked || input.console || input.inventory || input.chest) return;
     const eyeNow = walk.eye(1), feet = walk.feet();
     if (state.flying) {
       const [x, y, z] = fly.eye(1);
@@ -121,6 +123,10 @@ export function createController({ input, walk, fly, clock, document, flying = f
       } else {
         eye = stepWalk(walk, ticks, alpha, () => input.drain());
       }
+      const openChest = state.flying ? [] : walk.chest_open();
+      if (openChest.length && !input.chest) input.openChest();
+      else if (!openChest.length && input.chest) input.closeChest({ relock: true });
+      const chest = openChest.length ? { cell: Array.from(openChest), slots: Array.from(walk.chest_open_slots(), (n) => n || null) } : null;
       if (regions) state.regions = streamRegions(eye);
       const goal = sprintFov.base + (!state.flying && walk.sprinting() ? sprintFov.extra : 0);
       const step = (sprintFov.extra * dt) / sprintFov.seconds;
@@ -138,7 +144,7 @@ export function createController({ input, walk, fly, clock, document, flying = f
       particles.spawnWake(readFish(walk), dt);
       if (snow) particles.spawnSnow(snow.cells, eye, snow.wind, dt);
       particles.update(dt);
-      Object.assign(state, { inventory: input.inventory, dead, ticks, alpha, eye, yaw, pitch, fov, aim: readAim(walk, alpha), belt, hud, underwater, day: readDay(walk, alpha), events, particles: particles.list, particleCount: particles.count });
+      Object.assign(state, { inventory: input.inventory, chest, dead, ticks, alpha, eye, yaw, pitch, fov, aim: readAim(walk, alpha), belt, hud, underwater, day: readDay(walk, alpha), events, particles: particles.list, particleCount: particles.count });
       return state;
     },
     submitConsole(line) {
