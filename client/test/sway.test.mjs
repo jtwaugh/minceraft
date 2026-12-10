@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { FIXED_WIND, SWAY_FLOOR, swayOffset, swayPhase, trunkLean, SWAY_AMPLITUDE, SWAY_WAVE, TRUNK_SWAY_AMPLITUDE } from '../sway.js';
+import { FIXED_WIND, SWAY_FLOOR, gridCell, swayOffset, swayPhase, trunkLean, SWAY_AMPLITUDE, SWAY_WAVE, TRUNK_SWAY_AMPLITUDE } from '../sway.js';
 
 test('sway: zero at weight 0, bounded by the amplitude', () => {
   for (const [x, z, p] of [[0, 0, 0], [13.5, -7, 2], [-100, 55, 5]]) {
@@ -52,47 +52,78 @@ test('trunk lean: at weight 1 never exceeds half a texel (0.03 blocks)', () => {
 const scene = readFileSync(new URL('../scene.js', import.meta.url), 'utf8');
 const swayGlsl = new Function('SWAY_WAVE', 'SWAY_FLOOR', `return ${scene.match(/const swayGlsl = (\(amplitude\) => `[^`]*`);/)[1]};`)(SWAY_WAVE, SWAY_FLOOR);
 
-/** Runs the GLSL of `swayGlsl(amplitude)` as JS for a vertex at world (x, z) with weight `top`: its [dx, dz]. */
-function runGlsl(amplitude, top, x, z, swayPhase, wind) {
-  const js = swayGlsl(amplitude).replace('float k', 'const k').replace('vec2 wd', 'const wd')
-    .replace(/w\.xz \+= (.*) \* top \* sin\(swayPhase \+ dot\(w\.xz, wd\) \* k\) \* wd;$/,
-      'const a = $1 * top * Math.sin(swayPhase + (w.x * wd[0] + w.z * wd[1]) * k); return [a * wd[0], a * wd[1]];');
-  return new Function('w', 'top', 'swayPhase', 'windDir', 'windStrength', js)({ x, z }, top, swayPhase, wind.dir, wind.strength);
+/** Runs the GLSL of `swayGlsl(amplitude)` as JS for a vertex at world (x, z) with weight `top` over `grid`: its [dx, dz]. */
+function runGlsl(amplitude, top, x, z, swayPhase, windStrength, grid) {
+  const lines = swayGlsl(amplitude).split('\n').map((l) => l.trim());
+  assert.equal(lines.length, 5);
+  assert.match(lines[0], /^float k = [\d.]+;$/);
+  assert.equal(lines[1], 'ivec2 wc = clamp(ivec2(floor((w.xz - windGrid.xy) / windGrid.z)), ivec2(0), ivec2(windGridWidth - 1));');
+  assert.equal(lines[2], 'vec3 wcell = texelFetch(windTex, wc, 0).xyz;');
+  assert.equal(lines[3], 'vec2 wd = wcell.xy;');
+  const js = [
+    lines[0].replace('float k', 'const k'),
+    'const wc = [0, 1].map((i) => Math.min(Math.max(Math.floor((w[i ? "z" : "x"] - windGrid[i]) / windGrid[2]), 0), windGridWidth - 1));',
+    'const wcell = [...windTex.slice(3 * (wc[1] * windGridWidth + wc[0]), 3 * (wc[1] * windGridWidth + wc[0]) + 3)];',
+    'const wd = wcell;',
+    lines[4].replace(/clamp\(windStrength \* wcell\.z, 0\.0, 1\.0\)/, 'Math.min(Math.max(windStrength * wcell[2], 0), 1)')
+      .replace(/w\.xz \+= (.*) \* top \* sin\(swayPhase \+ dot\(w\.xz, wd\) \* k\) \* wd;$/,
+        'const a = $1 * top * Math.sin(swayPhase + (w.x * wd[0] + w.z * wd[1]) * k); return [a * wd[0], a * wd[1]];'),
+  ].join('\n');
+  return new Function('w', 'top', 'swayPhase', 'windStrength', 'windTex', 'windGrid', 'windGridWidth', js)(
+    { x, z }, top, swayPhase, windStrength, grid.data, [...grid.origin, grid.cellSize], grid.width);
 }
 
-const WINDS = [FIXED_WIND, { dir: [1, 0], strength: 0 }, { dir: [-0.6, 0.8], strength: 0.4 }, { dir: [0, 0], strength: 1 }];
+// A 3x3 grid of 4-block cells with its corner at (-4, -4): the centre cell is exposed, the one east of it sheltered.
+const cells = Array.from({ length: 9 }, () => [1, 0, 1]);
+cells[4] = [0.6, 0.8, 1.5]; cells[5] = [-0.6, 0.8, 0.2]; cells[0] = [0, 0, 1];
+const GRID = { data: Float32Array.from(cells.flat()), origin: [-4, -4], cellSize: 4, width: 3 };
+const SPOTS = [[1, 0, 0], [0.5, 1.5, 2.5], [0.25, 5, 1], [1, -100, 55], [1, -3, -3], [0, 3, 4]];
 
 test('sway shader: cutout and opaque programs share one wave built from the sway.js constants', () => {
   assert.match(swayGlsl(SWAY_AMPLITUDE), new RegExp(`float k = ${SWAY_WAVE.toFixed(3)};`));
-  assert.match(swayGlsl(SWAY_AMPLITUDE), new RegExp(`${SWAY_FLOOR.toFixed(3)} \\+ ${(1 - SWAY_FLOOR).toFixed(3)} \\* windStrength`));
-  assert.match(swayGlsl(SWAY_AMPLITUDE), /vec2 wd = windDir;/);
+  assert.match(swayGlsl(SWAY_AMPLITUDE), new RegExp(`${SWAY_FLOOR.toFixed(3)} \\+ ${(1 - SWAY_FLOOR).toFixed(3)} \\* clamp\\(windStrength \\* wcell\\.z`));
   assert.equal(scene.match(/sin\(swayPhase/g).length, 1); // one wave, no second one
   assert.match(scene, /\$\{cut \? `[^`]*mirrors swayOffset in sway\.js[^`]*\$\{swayGlsl\(SWAY_AMPLITUDE\)\}` : `[^`]*mirrors trunkLean in sway\.js[^`]*\$\{swayGlsl\(TRUNK_SWAY_AMPLITUDE\)\}`\}/);
 });
 
-test('sway shader: emitted wave matches swayOffset (cutout) and trunkLean (opaque)', () => {
-  for (const wind of WINDS) {
-    for (const [w, x, z, p] of [[1, 0, 0, 0], [0.5, 13.5, -7, 2], [0.25, -100, 55, 5], [0, 3, 4, 1]]) {
-      const cut = runGlsl(SWAY_AMPLITUDE, w, x, z, p, wind), plant = swayOffset(w, x, z, p, wind);
-      const solid = runGlsl(TRUNK_SWAY_AMPLITUDE, w, x, z, p, wind), lean = trunkLean(w, x, z, p, wind);
+test('sway shader: emitted wave matches swayOffset (cutout) and trunkLean (opaque) for texture direction and factor', () => {
+  for (const strength of [0, 0.4, 1]) {
+    for (const [w, x, z] of SPOTS) {
+      const wind = { dir: [1, 0], strength }, cell = gridCell(GRID, x, z), p = 2;
+      const cut = runGlsl(SWAY_AMPLITUDE, w, x, z, p, strength, GRID), plant = swayOffset(w, x, z, p, wind, SWAY_AMPLITUDE, cell);
+      const solid = runGlsl(TRUNK_SWAY_AMPLITUDE, w, x, z, p, strength, GRID), lean = trunkLean(w, x, z, p, wind, cell);
       for (let i = 0; i < 2; i++) {
         assert.ok(Math.abs(cut[i] - plant[i]) < 1e-4, `cutout ${cut} vs ${plant}`);
         assert.ok(Math.abs(solid[i] - lean[i]) < 1e-4, `opaque ${solid} vs ${lean}`);
       }
     }
   }
+  assert.deepEqual(gridCell(GRID, 1, 1).map((v) => Math.round(v * 10) / 10), [0.6, 0.8, 1.5]); // the non-trivial cell
+});
+
+test('sway: a sheltered cell sways less than an exposed one at equal front wind', () => {
+  const wind = { dir: [1, 0], strength: 0.5 }, peak = (cell) => Math.hypot(...swayOffset(1, 0, 0, Math.PI / 2, wind, SWAY_AMPLITUDE, cell));
+  assert.ok(peak([1, 0, 0.2]) < peak([1, 0, 1]) && peak([1, 0, 1]) < peak([1, 0, 1.5]));
+  assert.ok(peak([1, 0, 100]) <= SWAY_AMPLITUDE + 1e-12); // capped at full strength
+});
+
+test('sway: reduced motion gives no sway from the neutral grid, and a calm cell is still', () => {
+  const neutral = { data: new Float32Array([0, 0, 1]), origin: [0, 0], cellSize: 4, width: 1 };
+  const still = swayPhase(5000, true);
+  assert.equal(still, 0);
+  assert.ok(swayOffset(1, 3, 4, still, FIXED_WIND, SWAY_AMPLITUDE, gridCell(neutral, 3, 4)).every((d) => d === 0));
+  assert.ok(runGlsl(SWAY_AMPLITUDE, 1, 3, 4, still, 1, neutral).every((d) => d === 0));
 });
 
 test('sway shader: every program gets the wind uniforms each frame; reduced motion zeroes dir and phase', () => {
   const bind = scene.match(/const bind = \(prog, a\) => \{[\s\S]*?\n {2}\};/)[0];
   assert.match(bind, /uniform1f\(prog\.u\('swayPhase'\), wind\.phase\)/);
-  assert.match(bind, /uniform2fv\(prog\.u\('windDir'\), wind\.dir\)/);
+  assert.match(bind, /uniform3f\(prog\.u\('windGrid'\), windGrid\.origin\[0\], windGrid\.origin\[1\], windGrid\.cellSize\)/);
   assert.match(bind, /uniform1f\(prog\.u\('windStrength'\), wind\.strength\)/);
   assert.match(scene, /const wind = windState\.frame\(eye\[0\], eye\[1\], eye\[2\]/); // one query per frame, at the eye
   assert.match(scene, /if \(reducedMotion\.matches\) wind\.dir = \[0, 0\];/);
   assert.match(scene, /bind\(solidProg, 1\); drawParts\(solidProg, meshes\.opaque\);/);
-  // zero dir and phase: no motion at any weight
-  assert.ok(runGlsl(SWAY_AMPLITUDE, 1, 7, 9, 0, { dir: [0, 0], strength: 1 }).every((d) => d === 0));
+  // zero phase: no motion at any weight
   assert.equal(swayPhase(5000, true), 0);
 });
 
