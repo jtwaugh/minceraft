@@ -985,7 +985,7 @@ fn with_default_commands(mut walker: Walker) -> Result<Walk, JsError> {
 /// The wind function (`game::wind_field::Wind`) for one world seed, with the
 /// shipped `WindConfig`.
 #[wasm_bindgen]
-pub struct Wind(game::wind_field::Wind);
+pub struct Wind(game::wind_field::Wind, game::wind_grid::GridParams);
 
 #[wasm_bindgen]
 impl Wind {
@@ -995,7 +995,8 @@ impl Wind {
             .map_err(|e| JsError::new(&e.to_string()))?;
         let rough = game::wind_roughness_config::RoughnessConfig::default_from_data()
             .map_err(|e| JsError::new(&e.to_string()))?;
-        Ok(Wind(game::wind_field::Wind::new(seed, cfg, &rough)))
+        let grid = cfg.texture;
+        Ok(Wind(game::wind_field::Wind::new(seed, cfg, &rough), grid))
     }
 
     /// `[dx, dz]` in blocks per second at `(x, y, z)`; `ticks` is
@@ -1023,6 +1024,44 @@ impl Wind {
     /// `clamp(|wind| / speed_ceiling, 0, 1)` for a wind vector from `at`.
     pub fn strength(&self, dx: f64, dz: f64) -> f64 {
         self.0.strength(dx, dz)
+    }
+
+    /// Edge of one terrain grid cell, blocks.
+    pub fn terrain_cell_size(&self) -> i32 {
+        self.1.cell_size
+    }
+
+    /// Cells along one edge of the client's terrain grid.
+    pub fn terrain_grid_width(&self) -> i32 {
+        self.1.width
+    }
+
+    /// The `n x n` block of world-aligned terrain cells with corner cell
+    /// `(origin_cx, origin_cz)` at height `y`, flat and row-major with three
+    /// floats per cell: `[dir_x, dir_z, factor, ...]`. Cell `(origin_cx + i,
+    /// origin_cz + k)` starts at index `3 * (k * n + i)`; `dir` is the unit
+    /// channelled direction (zero in calm wind) and `factor` is
+    /// `shelter * exposure`. Cells are `terrain_cell_size` blocks wide.
+    pub fn terrain_grid(
+        &self,
+        origin_cx: i32,
+        origin_cz: i32,
+        n: usize,
+        y: f64,
+        ticks: f64,
+    ) -> Vec<f32> {
+        let cells = self.0.terrain_grid(origin_cx, origin_cz, n, y, ticks);
+        let mut out = Vec::with_capacity(cells.len() * 3);
+        for c in cells {
+            out.extend([c.dir.0 as f32, c.dir.1 as f32, c.factor as f32]);
+        }
+        out
+    }
+
+    /// `[exposure, shelter, turn]` at `(x, y, z)`, for the readout.
+    pub fn terrain_factors(&self, x: f64, y: f64, z: f64, ticks: f64) -> Vec<f64> {
+        let t = self.0.terrain_at(x, y, z, ticks);
+        vec![t.exposure, t.shelter, t.turn]
     }
 
     /// Unit `[x, z]` direction of a wind vector, zero for zero wind.
@@ -1154,6 +1193,34 @@ mod tests {
                 let (dx, dz) = reference.at(x, y, z, 100.25);
                 assert_eq!(w.at(x, y, z, 100.25), vec![dx, dz]);
             }
+        }
+    }
+
+    #[test]
+    fn terrain_exports_match_the_game_crate() {
+        let cfg = game::wind_config::WindConfig::default_from_data().unwrap();
+        let rough = game::wind_roughness_config::RoughnessConfig::default_from_data().unwrap();
+        let grid = cfg.texture;
+        let reference = game::wind_field::Wind::new(7, cfg, &rough);
+        let w = Wind::new(7).unwrap_or_else(|_| panic!());
+        assert_eq!(w.terrain_cell_size(), grid.cell_size);
+        assert_eq!(w.terrain_grid_width(), grid.width);
+        let (n, y, ticks) = (4, 70.0, 100.25);
+        let flat = w.terrain_grid(-2, 3, n, y, ticks);
+        let cells = reference.terrain_grid(-2, 3, n, y, ticks);
+        assert_eq!(flat.len(), 3 * n * n);
+        for (k, c) in cells.iter().enumerate() {
+            assert_eq!(
+                flat[3 * k..3 * k + 3],
+                [c.dir.0 as f32, c.dir.1 as f32, c.factor as f32]
+            );
+        }
+        for &(x, z) in &[(0.3, 0.7), (-80.1, 33.3), (1000.9, 250.4)] {
+            let t = reference.terrain_at(x, y, z, ticks);
+            assert_eq!(
+                w.terrain_factors(x, y, z, ticks),
+                vec![t.exposure, t.shelter, t.turn]
+            );
         }
     }
 
