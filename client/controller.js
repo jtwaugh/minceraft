@@ -10,8 +10,8 @@
 //   c.submitConsole(line)  queue the line on the walk, close the console, relock the pointer
 //   c.closeConsole()       close the console without submitting; the pointer stays unlocked
 //   state.inventory        true while the inventory view is open; the sim ticks on with neutral input
-//   state.chest            null, or { cell, slots } while a chest view is open (walk.chest_open); slots are item
-//                          names, null when empty. Input is dropped and the sim ticks on, as for the inventory
+//   state.chest            null, or { cell, slots, refused } while a chest view is open (walk.chest_open); slots are item
+//                          names, null when empty; refused is true while a full chest is refusing a deposit (shake). Input is dropped and the sim ticks on, as for the inventory
 //   state.dead             true while the player is dead (walk.dead()); input is dropped and ignored
 //   c.respawn()            while dead, queue the `respawn` command on the walk, leave the death mode and
 //                          ask for the pointer again; does nothing while alive
@@ -128,7 +128,7 @@ export function createController({ input, walk, fly, clock, document, flying = f
       if (openChest.length && !simChest && !input.chest) input.openChest();
       else if (!openChest.length && input.chest) input.closeChest({ relock: true });
       simChest = openChest.length > 0;
-      const chest = openChest.length ? { cell: Array.from(openChest), slots: Array.from(walk.chest_open_slots(), (n) => n || null) } : null;
+      const chest = openChest.length ? { cell: Array.from(openChest), slots: Array.from(walk.chest_open_slots(), (n) => n || null), refused: walk.chest_refused() } : null;
       if (regions) state.regions = streamRegions(eye);
       const goal = sprintFov.base + (!state.flying && walk.sprinting() ? sprintFov.extra : 0);
       const step = (sprintFov.extra * dt) / sprintFov.seconds;
