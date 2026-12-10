@@ -6,8 +6,9 @@
 //! then takes its upwind direction from the channelled vector, and exposure
 //! comes from `y - H_wide`. The vector is scaled by shelter and exposure; the
 //! shelter factor is also returned so the gust layer can scale gust amplitude
-//! by it. The caller applies the speed floor and ceiling afterwards.
-//! Only `+ - * /`, `floor` and `sqrt` are used.
+//! by it, and the exposure factor and channel turn so the readout and the
+//! per-cell grid (Phase B) can show them. The caller applies the speed floor
+//! and ceiling afterwards. Only `+ - * /`, `floor` and `sqrt` are used.
 
 use std::cell::RefCell;
 
@@ -23,6 +24,23 @@ pub struct TerrainWind {
     pub wind: (f64, f64),
     /// Shelter factor in `[floor, 1]`.
     pub shelter: f64,
+    /// Exposure factor in `[floor, ceiling]`.
+    pub exposure: f64,
+    /// Channel turn: the sine of the signed angle from the incoming direction
+    /// to the channelled one, in `[-1, 1]`, positive when the wind turns from
+    /// `+x` toward `+z`. The turn never passes 90 degrees, so the sine is
+    /// monotone in the angle; a reader wanting degrees takes its arcsine.
+    /// Both directions use the shelter `epsilon`, so the turn fades to 0 in
+    /// calm wind instead of jumping. Zero on flat ground.
+    pub turn: f64,
+}
+
+/// Sine of the signed angle from `a` to `b`, each direction taken as
+/// `v / max(|v|, epsilon)`.
+fn turn_sine(a: (f64, f64), b: (f64, f64), epsilon: f64) -> f64 {
+    let la = (a.0 * a.0 + a.1 * a.1).sqrt().max(epsilon);
+    let lb = (b.0 * b.0 + b.1 * b.1).sqrt().max(epsilon);
+    (a.0 * b.1 - a.1 * b.0) / (la * lb)
 }
 
 /// Wind at `(x, y, z)` for the `incoming` `(x, z)` vector.
@@ -65,6 +83,8 @@ pub fn terrain_wind_with(
     TerrainWind {
         wind: (cx * scale, cz * scale),
         shelter,
+        exposure,
+        turn: turn_sine(incoming, (cx, cz), params.shelter.epsilon),
     }
 }
 
@@ -104,6 +124,67 @@ mod tests {
         let out = terrain_wind_with(flat, &config(), (3.0, 1.0), 0.0, 64.0, 0.0);
         assert_eq!(out.wind, (3.0, 1.0));
         assert_eq!(out.shelter, 1.0);
+        assert_eq!(out.exposure, 1.0);
+        assert_eq!(out.turn, 0.0);
+    }
+
+    /// Sine of the angle from `a` to `b`, for winds well above `epsilon`.
+    fn sine(a: (f64, f64), b: (f64, f64)) -> f64 {
+        (a.0 * b.1 - a.1 * b.0) / (norm(a) * norm(b))
+    }
+
+    #[test]
+    fn turn_is_the_sine_of_the_angle_to_the_channelled_wind() {
+        let c = config();
+        for inc in [(5.0, 1.0), (5.0, -1.0), (-4.0, 3.0), (0.5, 7.0)] {
+            let out = terrain_wind_with(valley, &c, inc, 5.0, 66.5, 0.0);
+            // Scaling by shelter and exposure keeps the direction.
+            assert!((out.turn - sine(inc, out.wind)).abs() < 1e-12, "{out:?}");
+            assert!(out.turn.abs() > 0.01 && out.turn.abs() < 1.0, "{out:?}");
+        }
+        // The valley runs north-south: a westerly with a southward lean
+        // turns toward +z, with a northward lean toward -z.
+        let south = terrain_wind_with(valley, &c, (5.0, 1.0), 5.0, 66.5, 0.0);
+        let north = terrain_wind_with(valley, &c, (5.0, -1.0), 5.0, 66.5, 0.0);
+        assert!(south.turn > 0.0 && north.turn < 0.0);
+        assert_eq!(south.turn, -north.turn);
+    }
+
+    #[test]
+    fn exposure_is_the_factor_applied_to_the_speed() {
+        let c = config();
+        for y in [54.0, 64.0, 70.0, 84.0] {
+            let inc = (5.0, 2.0);
+            let out = terrain_wind_with(wall, &c, inc, -10.0, y, 0.0);
+            assert_eq!(out.exposure, exposure_factor(y - 64.0, &c.exposure));
+            let want = norm(inc) * out.shelter * out.exposure;
+            assert!((norm(out.wind) - want).abs() < 1e-12, "{out:?}");
+        }
+    }
+
+    #[test]
+    fn turn_is_continuous_as_the_wind_direction_changes() {
+        let c = config();
+        let n = 720;
+        let step = core::f64::consts::TAU / n as f64;
+        let mut prev: Option<f64> = None;
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for i in 0..=n {
+            let a = i as f64 * step;
+            let out = terrain_wind_with(valley, &c, (5.0 * a.cos(), 5.0 * a.sin()), 5.0, 66.5, 0.0);
+            assert!(out.turn.is_finite() && out.turn.abs() <= 1.0);
+            if let Some(p) = prev {
+                assert!(
+                    (out.turn - p).abs() <= 4.0 * step,
+                    "step {i}: {p} -> {}",
+                    out.turn
+                );
+            }
+            prev = Some(out.turn);
+            lo = lo.min(out.turn);
+            hi = hi.max(out.turn);
+        }
+        assert!(hi - lo > 0.1, "{lo} {hi}");
     }
 
     #[test]
@@ -157,6 +238,7 @@ mod tests {
             let w = (i as f64 * 1e-6, 0.0);
             let out = terrain_wind_with(wall, &c, w, -10.0, 64.0, 0.0);
             assert!(out.wind.0.is_finite() && out.wind.1.is_finite());
+            assert!(out.turn.is_finite() && out.exposure.is_finite());
             if let Some(p) = prev {
                 assert!(norm((out.wind.0 - p, 0.0)) < 1e-5);
             }
@@ -164,6 +246,15 @@ mod tests {
         }
         let zero = terrain_wind_with(wall, &c, (0.0, 0.0), -10.0, 64.0, 0.0);
         assert_eq!(zero.wind, (0.0, 0.0));
+        assert_eq!(zero.turn, 0.0);
+        // In the valley the turn fades with the wind below epsilon instead
+        // of holding its full-wind value down to zero.
+        let full = terrain_wind_with(valley, &c, (5.0, 1.0), 5.0, 66.5, 0.0);
+        let calm = terrain_wind_with(valley, &c, (5e-3, 1e-3), 5.0, 66.5, 0.0);
+        assert!(
+            calm.turn > 0.0 && calm.turn < 1e-3 * full.turn,
+            "{full:?} {calm:?}"
+        );
     }
 
     #[test]
