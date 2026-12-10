@@ -81,6 +81,9 @@ behaviour and nothing goes in SPEC.md.
   consumed. If not, nothing happens and the action-feedback line says why.
 - **Result.** When the service phase ends, a panel shows orders served out of
   orders asked, then the next day starts. No money, no upgrades, no fail state.
+  The panel is not dismissed by the player and the sim is never paused for it:
+  it stays on screen for a fixed time over the new day, and the next day's
+  gathering starts on the clock edge regardless. (Decided in #2422.)
   Orders still open when service ends count in `asked` and are dropped; none
   carry over to the next day. (Decided in #2421.)
 - **Events.** `order_opened`, `order_served`, `day_ended { served, asked }`.
@@ -118,4 +121,3 @@ with `served = 1`.
 2. **Where does the hatch go on the deck?** (note 1)
    - A. A new block `serving_hatch`, placed in an empty `raft_start` cell (suggested).
    - B. Reuse `counter` with a tag in the structure file, avoiding a new block and art, but the hatch would be indistinguishable on screen.
-3. **Is the result panel dismissed by the player, or does it time out?** The next day's gathering starts on the clock edge regardless. Options: A) a fixed on-screen time shown over the new day (suggested); B) a key press, with the sim paused (conflicts with the clock being a pure function of the tick).
