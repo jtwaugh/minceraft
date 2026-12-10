@@ -99,7 +99,7 @@ A new block property, `waterlogged = true` in `data/blocks.toml`.
 |---|---|---|---|---|---|
 | kelp | column, 3 to 12 cells tall, top at least 1 below the surface or touching it | `cold_open`, `temperate_open`, `rocky_shore` | gravel, stone, sand | 4 to 16 | `kelp` |
 | seagrass | cross | `warm_shallows`, `temperate_open` | sand | 1 to 6 | nothing (cover only) |
-| sea urchin | cluster | `rocky_shore`, `warm_shallows` | stone, gravel | 2 to 8 | `sea_urchin` |
+| sea urchin | cluster | `rocky_shore`, `warm_shallows` | stone, gravel, sand | 2 to 8 | `sea_urchin` |
 | oyster | cluster | `rocky_shore`, `temperate_open` near shore | gravel, stone | 1 to 5 | `oyster` |
 | scallop | cluster | `cold_open`, `temperate_open` | sand, gravel | 3 to 12 | `scallop` |
 
@@ -107,7 +107,7 @@ All of this is data in a new `data/sea_flora.toml`, in the style of `data/flora.
 
 Kelp columns grow only up from a bottom block. Shellfish sit on the bottom block, one per cell. Nothing grows in `frozen` or `deep_water` columns, or in the route channel (so the raft never drags through a kelp forest), the spawn water radius or under the raft.
 
-> **Reconciler:** `rocky_shore` is defined as depth 8 or less, so a kelp depth of 4 to 16 only reaches 4 to 8 there; `warm_shallows` is depth 6 or less on sand only, so urchins (stone, gravel) cannot occur there as `habitats.toml` stands (the habitat needs a sand seabed). "Near shore" for oysters needs a `shore_distance` limit in data. See open question 8.
+> **Reconciler:** `rocky_shore` is defined as depth 8 or less, so a kelp depth of 4 to 16 only reaches 4 to 8 there; `warm_shallows` is depth 6 or less on sand only, so urchins (stone, gravel) cannot occur there as `habitats.toml` stands (the habitat needs a sand seabed). "Near shore" for oysters needs a `shore_distance` limit in data, which is 6 columns, the `rocky_shore` limit. Urchins also sit on sand, so they can occur in `warm_shallows`; the habitat rule is unchanged. (Decided in #2375.)
 
 ---
 
@@ -201,5 +201,4 @@ New entries in `art/PROMPT.md` and drawn in `art/`:
 ### Reconciler questions
 
 7. **Existing seaweed art.** `seaweed_0..2` and the item `seaweed` already exist in `art/PROMPT.md`. A: reuse them as `kelp_*` and `kelp` (rename in `art/`, data and tiles). B: keep them (they may be a crop) and draw new `kelp_*`.
-8. **Habitat fit.** Urchins in `warm_shallows` conflict with that habitat requiring a sand seabed (`data/habitats.toml`). A: drop `warm_shallows` and the sand-only condition for urchins (rocky shore only). B: let urchins sit on sand in `warm_shallows`, adding sand to their bottoms. C: change the habitat rule. Also set a shore-distance limit for "oyster near shore" (suggest 6 columns, the `rocky_shore` limit).
 9. **Day start.** Does regrowth happen at tick 0 of each gathering phase, or at every phase change? Suggest the start of each gathering phase, if a day is one gathering plus one service phase.
