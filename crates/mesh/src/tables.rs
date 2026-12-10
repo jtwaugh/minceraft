@@ -89,6 +89,7 @@ pub mod b {
     pub const JOHANNESORT: u8 = 87;
     pub const SMORBLOMMA: u8 = 88;
     pub const MIDSOMMARBLOMSTER: u8 = 89;
+    pub const SERVING_HATCH: u8 = 90;
 }
 
 use b::*;
@@ -105,11 +106,11 @@ const fn flags(ids: &[u8]) -> [bool; 256] {
 
 /// Full cubes that hide the faces of whatever is next to them.
 #[rustfmt::skip]
-const SOLID: [u8; 25] = [
+const SOLID: [u8; 26] = [
     STONE, DIRT, GRASS, SAND, GRAVEL, OAK_LOG, BIRCH_LOG, SPRUCE_LOG, PUMPKIN, RAFT_PLANKS,
     BUTCHER_BLOCK, GRIDDLE, CRATE, FARMLAND_DRY, FARMLAND_WET, PLANTER_DIRT,
     PLANTER_FARMLAND_DRY, PLANTER_FARMLAND_WET, THATCH, BARREL, COUNTER, PLATE_RACK, DOCK_PLANKS,
-    DOCK_POST, CHEST,
+    DOCK_POST, CHEST, SERVING_HATCH,
 ];
 pub const OPAQUE: [bool; 256] = flags(&SOLID);
 pub const LEAVES: [bool; 256] = flags(&[OAK_LEAVES, BIRCH_LEAVES, SPRUCE_LEAVES]);

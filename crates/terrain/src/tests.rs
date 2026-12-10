@@ -640,12 +640,13 @@ fn existing_block_ids_are_unchanged() {
         ("johannesort", 87),
         ("smorblomma", 88),
         ("midsommarblomster", 89),
+        ("serving_hatch", 90),
     ] {
         assert_eq!(block_id(name), Some(id), "{name}");
     }
     let mut names: Vec<_> = BLOCK_INFO.iter().map(|b| b.name).collect();
-    assert_eq!(names.len(), 90);
+    assert_eq!(names.len(), 91);
     names.sort();
     names.dedup();
-    assert_eq!(names.len(), 90);
+    assert_eq!(names.len(), 91);
 }

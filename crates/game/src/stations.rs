@@ -190,7 +190,7 @@ mod tests {
         for n in ["counter", "butcher_block", "griddle"] {
             assert!(k.is_station(n) && k.holds_on_top(n), "{n}");
         }
-        for n in ["chest", "plate_rack"] {
+        for n in ["chest", "plate_rack", "serving_hatch"] {
             assert!(k.is_station(n) && !k.holds_on_top(n), "{n}");
         }
         assert!(!k.is_station("dirt") && !k.holds_on_top("dirt"));

@@ -19,7 +19,7 @@ const S = 16;
 /** Layer names in texture-array order. */
 export const NAMES = [...SHARED, 'farmland_dry', 'farmland_wet', 'wheat_0', 'wheat_1', 'wheat_2', 'wheat_3',
   'planter_side', 'planter_top', 'planter_bottom', 'planter_farmland_top',
-  'counter_top', 'counter_side', 'plate_rack', 'chest_top', 'chest_side', 'chest_front',
+  'counter_top', 'counter_side', 'plate_rack', 'chest_top', 'chest_side', 'chest_front', 'serving_hatch_top', 'serving_hatch_side',
   // no art yet (sea-flora-and-shellfish open question 7): flat grey until drawn
   'kelp_0', 'kelp_1', 'oyster', 'scallop'];
 const L = Object.fromEntries(NAMES.map((n, i) => [n, i]));
@@ -43,6 +43,7 @@ export function tileFor(B, names, b, dy, fast) {
     case B.planter_farmland_dry: case B.planter_farmland_wet:
       return dy > 0 ? L.planter_farmland_top : dy < 0 ? L.planter_bottom : L.planter_side;
     case B.counter: return dy > 0 ? L.counter_top : L.counter_side;
+    case B.serving_hatch: return dy ? L.serving_hatch_top : L.serving_hatch_side;
     case B.chest: return dy ? L.chest_top : L.chest_side;
     // eight growth stages share the four wheat textures, two stages each
     case B.wheat_0: case B.wheat_1: case B.wheat_2: case B.wheat_3:
