@@ -1,0 +1,23 @@
+# Orders drawn in each service phase (docs/design/first-service.md section 2).
+#
+# "Day" here means one gathering phase plus one service phase, as in
+# phases.toml. It is not the sun's day (day.toml).
+#
+# The numbers are this game's own. Draws go by weight, in the order of the
+# `order` tables below, so keep that order stable.
+
+# Orders drawn at the start of each service phase. At least 1.
+count = 3
+
+# `item` must be defined in items.toml. `weight` must be positive.
+[[order]]
+item = "raw_salmon"
+weight = 3
+
+[[order]]
+item = "raw_mackerel"
+weight = 3
+
+[[order]]
+item = "wheat"
+weight = 2
