@@ -39,7 +39,7 @@ const CLASSES = {
     'animals', 'animals.dying', 'animals.hurt', 'bobber', 'bobber.near', 'fish', 'fish.near',
     'wind.dir.x', 'wind.dir.z', 'wind.strength', 'wind.sway', 'wind.readout',
     'layout.timer', 'layout.slotnumbers', 'layout.hands.label',
-    'chest.open', 'chest.slot.1',
+    'chest.open', 'chest.slot.1', 'chest.refused',
     'station.count', 'station.item', 'driving', 'raft.heading', 'raft.x', 'raft.z', 'raft.moved',
   ],
   diagnostic: ['regions.max_per_frame', 'chunks.max_per_tick', 'verts.max_per_frame', 'events.overbudget', 'render.faults'],
