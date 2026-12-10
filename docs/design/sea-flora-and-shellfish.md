@@ -107,7 +107,9 @@ All of this is data in a new `data/sea_flora.toml`, in the style of `data/flora.
 
 Kelp columns grow only up from a bottom block. Shellfish sit on the bottom block, one per cell. Nothing grows in `frozen` or `deep_water` columns, or in the route channel (so the raft never drags through a kelp forest), the spawn water radius or under the raft.
 
-> **Reconciler:** `rocky_shore` is defined as depth 8 or less, so a kelp depth of 4 to 16 only reaches 4 to 8 there; `warm_shallows` is depth 6 or less on sand only, so urchins (stone, gravel) cannot occur there as `habitats.toml` stands (the habitat needs a sand seabed). "Near shore" for oysters needs a `shore_distance` limit in data, which is 6 columns, the `rocky_shore` limit. Urchins also sit on sand, so they can occur in `warm_shallows`; the habitat rule is unchanged. (Decided in #2375.)
+Seagrass is kept as cover only: it gives no item, and Phase B includes its waterlogged `cross` block, art, `data/sea_flora.toml` entry and placement tests. (Decided in #2374.)
+
+> **Reconciler:** `rocky_shore` is defined as depth 8 or less, so a kelp depth of 4 to 16 only reaches 4 to 8 there; `warm_shallows` is depth 6 or less on sand only, so urchins (stone, gravel) cannot occur there as `habitats.toml` stands (the habitat needs a sand seabed). "Near shore" for oysters needs a `shore_distance` limit in data. See open question 8.
 
 ---
 
@@ -196,7 +198,6 @@ New entries in `art/PROMPT.md` and drawn in `art/`:
 3. **Where placement lives.** A: a layout pass keyed on habitat, as above. B: the terrain flora pass with new depth and bottom conditions in `data/flora.toml`, which keeps one flora framework but can't see habitats or shore distance.
 4. **Kelp to nori.** A: the griddle, as above. B: a drying rack station on the raft (the same `drying_rack` block the villages idea, #1528, adds).
 5. **Fish cover.** Should fish prefer swimming near kelp and seagrass (a small steer in the fish idea's wander), or ignore flora?
-6. **Seagrass.** A: cover only, no item. B: drop seagrass, ship only kelp and the shellfish.
 
 ### Reconciler questions
 
