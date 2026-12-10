@@ -83,7 +83,7 @@
 // field.ground and field.crop (block names at the field's middle tile, or air),
 // flower.block (block name in the cell `place` filled, or air),
 // planter.ground and planter.crop (the same for the first planter),
-// chest.open (the open chest's raft-local cell `x,y,z`, or none), chest.slot.<n> (the item in slot n of the open chest, counting from 1, or none),
+// chest.open (the open chest's raft-local cell `x,y,z`, or none), chest.slot.<n> (the item in slot n of the open chest, counting from 1, or none), chest.refused (true|false: a full chest refused a deposit within the last few ticks),
 // station.count (items on raft stations), station.item counter (the item on the raft's first counter, or none),
 // driving (true|false: the player is steering the raft), raft.heading (radians), raft.x|z (raft offset from rest), raft.moved (the raft's distance since mark),
 // sprinting (true|false: the player is sprinting), fov (vertical field of view in degrees, eased while sprinting), health (half-hearts, as the HUD shows it), hearts.full|half|empty, hud.selected, hud.hands, hud.ready (the selected tool when the hands are empty, or none), hud.stowed (true|false: the hands are full, so the tools are stowed), hud.pulse (the hands-frame pulse, 0..1: 1 on the frame a belt key moves the selection while carrying, falling to 0 over 0.4 s; 0 when idle), hud.message (the message line's text, empty when none shows: `expect hud.message =`), phase (gathering|service), phase.left (whole seconds),
@@ -351,6 +351,7 @@ function read(w, path) {
   if (/^belt\.slot\.[1-9]$/.test(path)) return s.belt.slots[+path.slice(-1) - 1] ?? 'none';
   if (path === 'chest.open') return s.chest ? s.chest.cell.join(',') : 'none';
   if (/^chest\.slot\.\d+$/.test(path)) return s.chest?.slots[+path.slice(11) - 1] ?? 'none';
+  if (path === 'chest.refused') return w.walk.chest_refused();
   if (path === 'hands') return s.belt.hands ?? 'none';
   if (path === 'held') return s.belt.held;
   if (path === 'hands.swing') return s.belt.swing;

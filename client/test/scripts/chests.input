@@ -1,0 +1,189 @@
+# Chest deposit, withdraw by slot and a full chest (docs/design/cooking-stations.md 7.2, Phase C).
+
+case three deposits, then the second item is withdrawn by slot
+start walk raft debug
+click
+lock
+stand chest
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+expect hands = none
+press Backquote
+type give item leather
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+expect hands = none
+press Backquote
+type give item raw_pork
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+expect hands = none
+press KeyE
+frame 50 x2
+expect mode = chest
+expect chest.slot.1 = raw_beef
+expect chest.slot.2 = leather
+expect chest.slot.3 = raw_pork
+pick chest 2
+frame 50 x2
+expect mode = walk
+expect hands = leather
+expect event item_taken item=leather
+
+case a full chest refuses a deposit
+start walk raft debug
+click
+lock
+stand chest
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press Backquote
+type give item feather
+press Enter
+lock
+frame 50 x2
+expect no event action_refused
+expect chest.refused = false
+press KeyE
+frame 50
+expect event action_refused reason=chest_full
+expect chest.refused = true
+expect hands = feather
+frame 50 x12
+expect chest.refused = false
+expect hands = feather
