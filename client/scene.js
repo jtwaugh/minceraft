@@ -42,6 +42,7 @@ import { waterFrame } from './waterframe.js';
 import { PLANT_FADE_RANGE } from './plantfade.js';
 import { SWAY_FLOOR, SWAY_AMPLITUDE, SWAY_SPEED, SWAY_WAVE, TRUNK_SWAY_AMPLITUDE } from './sway.js';
 import { createWindState } from './windstate.js';
+import { createWindTexture } from './windtexture.js';
 import { formatWind } from './windreadout.js';
 import { mountHud } from './hud.js';
 import { mountInventory } from './inventoryui.js';
@@ -107,10 +108,13 @@ if (!gl) throw new Error('WebGL2 is not available');
 // `fogStart` to `fogEnd` (under water); both measure distance from the eye. `tint` multiplies the
 // lit colour, both set per frame by view.js `look`, so the same shader draws
 // above and under water.
-// GLSL for swayOffset in sway.js at `amplitude`: moves `w.xz` by weight `top` along the shared wave.
+// GLSL for swayOffset in sway.js at `amplitude`: moves `w.xz` by weight `top` along the shared wave, in the
+// direction and at the strength (frame strength times factor) of the windtexture.js cell under the vertex.
 const swayGlsl = (amplitude) => `float k = ${SWAY_WAVE.toFixed(3)};
-      vec2 wd = windDir;
-      w.xz += ${amplitude.toFixed(6)} * (${SWAY_FLOOR.toFixed(3)} + ${(1 - SWAY_FLOOR).toFixed(3)} * windStrength) * top * sin(swayPhase + dot(w.xz, wd) * k) * wd;`;
+      ivec2 wc = clamp(ivec2(floor((w.xz - windGrid.xy) / windGrid.z)), ivec2(0), ivec2(windGridWidth - 1));
+      vec3 wcell = texelFetch(windTex, wc, 0).xyz;
+      vec2 wd = wcell.xy;
+      w.xz += ${amplitude.toFixed(6)} * (${SWAY_FLOOR.toFixed(3)} + ${(1 - SWAY_FLOOR).toFixed(3)} * clamp(windStrength * wcell.z, 0.0, 1.0)) * top * sin(swayPhase + dot(w.xz, wd) * k) * wd;`;
 function program(cut) {
   const sh = (type, src) => {
     const s = gl.createShader(type);
@@ -135,7 +139,9 @@ function program(cut) {
     uniform vec3 eye; uniform vec2 plantFade; // start, range (blocks)
     uniform float waterFrame;
     uniform float swayPhase; // phase from windstate.js
-    uniform vec2 windDir; uniform float windStrength; // dir and strength from windstate.js; dir is 0 when still
+    uniform float windStrength; // frame strength from windstate.js
+    uniform highp sampler2D windTex; // windtexture.js grid: [dir_x, dir_z, factor] per cell, on texture unit 2
+    uniform vec3 windGrid; uniform int windGridWidth; // grid corner x, z and cell size (blocks); cells per edge
     out vec3 vuv; out float vshade; out float vdist; out vec3 vtint; out vec3 vdir; out float vdepth;
     void main() {
       vec3 w = pos * unpack.x + offset;
@@ -603,6 +609,13 @@ function drawParts(prog, parts) {
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const windField = new Wind(seed);
 const windState = createWindState(windField, Wind, SWAY_SPEED);
+const windTexture = createWindTexture(windField);
+const windGridTex = gl.createTexture();
+gl.activeTexture(gl.TEXTURE2);
+gl.bindTexture(gl.TEXTURE_2D, windGridTex);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); // read with texelFetch; nearest keeps float textures complete
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+gl.activeTexture(gl.TEXTURE0);
 let lastWind = null; // windState.frame of the previous render
 let simTicks = 0; // sim ticks this session, the wind field's clock
 
@@ -618,6 +631,10 @@ function render(now) {
   const wind = windState.frame(eye[0], eye[1], eye[2], simTicks, alpha, (now - (lastFrame ?? now)) / 1000, reducedMotion.matches, walk.wind_pin());
   if (reducedMotion.matches) wind.dir = [0, 0];
   lastWind = wind;
+  const windGrid = windTexture.update(eye[0], eye[1], eye[2], simTicks + alpha, reducedMotion.matches);
+  gl.activeTexture(gl.TEXTURE2);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB32F, windGrid.width, windGrid.width, 0, gl.RGB, gl.FLOAT, windGrid.data);
+  gl.activeTexture(gl.TEXTURE0);
   if (regions) {
     work.chunks = regions.chunks;
     for (const r of regions.free) { meshJobs.cancel(r.rx, r.rz); uploads.cancel(r.rx, r.rz); freeRegion(r); }
@@ -690,8 +707,9 @@ function render(now) {
     gl.uniform1f(prog.u('waterFresnel'), 0);
     gl.uniform1f(prog.u('waterFrame'), waterFrame(now, reducedMotion.matches));
     gl.uniform1f(prog.u('swayPhase'), wind.phase);
-    gl.uniform2fv(prog.u('windDir'), wind.dir);
     gl.uniform1f(prog.u('windStrength'), wind.strength);
+    gl.uniform3f(prog.u('windGrid'), windGrid.origin[0], windGrid.origin[1], windGrid.cellSize);
+    gl.uniform1i(prog.u('windGridWidth'), windGrid.width);
     if (prog === cutProg) gl.uniform2f(prog.u('plantFade'), plantDistance, PLANT_FADE_RANGE);
   };
   bind(solidProg, 1); drawParts(solidProg, meshes.opaque);
@@ -760,6 +778,6 @@ const solidSampler = createSampler(gl, 'opaque');
 const cutSampler = createSampler(gl, 'cutout');
 for (const p of [solidProg, cutProg]) {
   gl.useProgram(p);
-  gl.uniform1i(p.u('tex'), 0); gl.uniform1i(p.u('tintTex'), 1);
+  gl.uniform1i(p.u('tex'), 0); gl.uniform1i(p.u('tintTex'), 1); gl.uniform1i(p.u('windTex'), 2);
 }
 requestAnimationFrame(render);
