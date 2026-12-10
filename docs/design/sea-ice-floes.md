@@ -6,13 +6,13 @@ source: "#1597"
 superseded_by: ""
 phases:
   A: done
-  B: todo
+  B: done
 ---
 
 ## Current state
 
-- **Phase A done (plan #1629).** `floe_ice` block and `is_sea_ice` (#1688), layout and mesh/viewer accept it (#1707, #1734), crack textures with client-side variants (#1786), `data/sea_ice.toml` and `Biases::hard_ice_edge` (#1673), and the floe rule with determinism, subset, clumping and no-snow tests in `crates/terrain/src/tests_ice.rs` (#1847). Phase B is still `todo`; the notes below describing the hard edge predate Phase A.
-- **Phase B partly built (plan #2204 open).** The `broken_ice` rule field and habitat are in `data/habitats.toml`, `crates/layout/src/habitat_rules.rs` and `habitat_map.rs` (band columns that are not `frozen` classify `broken_ice`; #2109, #2110). `Climate::sea_ice_band` (default `true`) is in `crates/layout/src/level.rs` and round-trips (#2205, `level_tests.rs`). Still missing: `Layout` applying the switch (`hard_ice_edge` in `Layout::with_biases`, no `broken_ice` when off) and `seed_output.rs` writing the level's value, which today hard-codes `true` (#2206, #2207, open).
+- **Phase A done (plan #1629).** `floe_ice` block and `is_sea_ice` (#1688), layout and mesh/viewer accept it (#1707, #1734), crack textures with client-side variants (#1786), `data/sea_ice.toml` and `Biases::hard_ice_edge` (#1673), and the floe rule with determinism, subset, clumping and no-snow tests in `crates/terrain/src/tests_ice.rs` (#1847). The notes below describing the hard edge predate Phase A.
+- **Phase B done (plan #2204).** `broken_ice` rule field and habitat (#2109, #2110); `Climate::sea_ice_band` (default `true`) in `crates/layout/src/level.rs` (#2205); `Layout::sea_ice_band` sets `hard_ice_edge` in `Layout::with_biases` and gates `broken_ice` (#2382, closing #2206); `build_layout_from_file` applies the level's value (#2390, closing #2207). `seed_output.rs` writes `sea_ice_band = true` because generated levels always use the band, and the file round-trips (`seed_output_tests.rs`). `world-layout.md` should note that `[climate]` now carries this switch.
 - **Hard edge before Phase A (now only with `hard_ice_edge`).** `crates/terrain/src/lib.rs` (~line 902) set `frozen = t < 0.5 && !open_water(wx, wz)`. The density fill puts `ICE` at `y = SEA_LEVEL - 1` when `frozen`, and `Generator::surface` does the same for a beach/stone-patch water top. `t` is the unquantised column temperature after the temperature biases.
 - **`open_water` hook exists.** `trait OpenWater` and `Biases::open_water` (`lib.rs`, ~lines 165-210); `Layout::with_biases` (`crates/layout/src/region.rs`) builds the `Biases`. `Biases` derives `Default` ("none").
 - **Ice is one block.** `ice` is block id 7 in `data/blocks.toml` (opacity 3, `collision = "full"`, not `opaque_cube`); `crates/terrain/src/lib.rs` has `const ICE`. Places that compare against it: the snow pass and `decorate.rs:704` (`below == ICE`), the column scan at `lib.rs:553-554`, `crates/layout/src/derived.rs:61` (`frozen[i] = surface == Block::Ice`), and `tests_veg.rs` (~line 110, ~284).
