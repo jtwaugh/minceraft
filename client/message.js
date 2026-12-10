@@ -24,6 +24,16 @@ export function parseEvent(line) {
 
 const zip = (names, texts) => new Map(Array.from(names, (n, i) => [n, texts[i]]));
 
+/** The template for a parsed event: by name, or by reason for `action_refused`; undefined when the line is not reported. */
+const templateOf = (f, events, reasons) => (f.name === 'action_refused' ? reasons.get(f.reason) : events.get(f.name));
+
+/** `reportedBy(templates)(line)`: whether the message line reports this event (outlinehold.js shares the list). */
+export function reportedBy(templates) {
+  const events = zip(templates.event_names, templates.event_texts);
+  const reasons = zip(templates.reason_names, templates.reason_texts);
+  return (line) => templateOf(parseEvent(line), events, reasons) != null;
+}
+
 export function createMessage(templates) {
   const events = zip(templates.event_names, templates.event_texts);
   const reasons = zip(templates.reason_names, templates.reason_texts);
@@ -33,7 +43,7 @@ export function createMessage(templates) {
 
   const textOf = (line) => {
     const f = parseEvent(line);
-    const template = f.name === 'action_refused' ? reasons.get(f.reason) : events.get(f.name);
+    const template = templateOf(f, events, reasons);
     if (template == null) return null;
     return template.replace(/\{(\w+)\}/g, (all, k) => (k === 'drop_key' ? dropKey : f[k] ?? all));
   };
