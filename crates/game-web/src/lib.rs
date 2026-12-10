@@ -79,6 +79,16 @@ impl Tick {
     pub fn tool_slot(&self) -> i32 {
         self.0.tool_slot.map_or(-1, i32::from)
     }
+    /// The slot picked in the open chest view, or -1 for none.
+    #[wasm_bindgen(getter)]
+    pub fn chest_slot(&self) -> i32 {
+        self.0.chest_slot.map_or(-1, i32::from)
+    }
+    /// Whether the open chest view was dismissed this tick.
+    #[wasm_bindgen(getter)]
+    pub fn chest_close(&self) -> bool {
+        self.0.chest_close
+    }
 }
 
 /// Key names are `KeyboardEvent.code` values plus the mouse pseudo-keys of
@@ -109,6 +119,14 @@ impl InputSampler {
     }
     pub fn clear_held(&mut self) {
         self.0.clear_held();
+    }
+    /// Queue a pick of slot `slot` in the open chest view for the next tick.
+    pub fn pick_chest_slot(&mut self, slot: u8) {
+        self.0.pick_chest_slot(slot);
+    }
+    /// Queue closing the open chest view for the next tick.
+    pub fn close_chest(&mut self) {
+        self.0.close_chest();
     }
     /// Whether a `KeyboardEvent.code` is the inventory key, usable while
     /// events are not being forwarded to the sampler.
@@ -850,6 +868,22 @@ impl Walk {
         self.0.chest_refused()
     }
 
+    /// The raft-local cell `x, y, z` of the chest whose slot view is open,
+    /// or empty when none is.
+    pub fn chest_open(&self) -> Vec<i32> {
+        self.0.open_chest().map_or_else(Vec::new, |c| c.to_vec())
+    }
+
+    /// The item name in each slot of the open chest, in slot order, `""`
+    /// for an empty slot; empty when no chest is open.
+    pub fn chest_open_slots(&self) -> Vec<String> {
+        self.0
+            .open_chest_slots()
+            .into_iter()
+            .map(Option::unwrap_or_default)
+            .collect()
+    }
+
     /// What the last chest restock could not fit: chest cell `x,y,z` and count,
     /// four numbers per entry; item names are in [`Walk::restock_lost_items`].
     pub fn restock_lost_cells(&self) -> Vec<i32> {
@@ -1344,6 +1378,92 @@ mod tests {
         w.0.tick(&TickInput::default());
         assert_eq!(w.drain_command_output(), vec!["spawned 2 seeds"]);
         assert!(w.cheated());
+    }
+
+    /// A tick aimed from the eye at `at`, with `extra` applied on top.
+    fn aimed(w: &Walk, at: [f64; 3], extra: TickInput) -> TickInput {
+        let eye = w.0.eye(1.0);
+        let d = [0, 1, 2].map(|i| at[i] - eye[i]);
+        TickInput {
+            yaw: d[0].atan2(-d[2]) as f32,
+            pitch: d[1].atan2(d[0].hypot(d[2])) as f32,
+            ..extra
+        }
+    }
+
+    /// Interact aimed at the top of raft cell `cell` at the raft's pose now.
+    fn press_interact(w: &mut Walk, cell: [i32; 3]) {
+        let o = w.0.raft_offset(1.0);
+        let at = [0, 1, 2].map(|i| f64::from(cell[i]) + o[i] + [0.5, 0.99, 0.5][i]);
+        w.0.tick(&aimed(w, at, TickInput::default()));
+        let interact = TickInput {
+            interact: true,
+            ..TickInput::default()
+        };
+        w.0.tick(&aimed(w, at, interact));
+    }
+
+    #[test]
+    fn chest_view_exports_and_a_sampled_pick_withdraw_a_slot() {
+        use game::chests::LevelSupply;
+        let scene = Scene::new();
+        let mut w = Walk::in_scene(&scene).unwrap_or_else(|_| panic!());
+        let supply = |item: &str, count| LevelSupply {
+            item: item.into(),
+            count,
+            chest: 0,
+        };
+        w.0.set_supplies(vec![supply("raw_beef", 2), supply("leather", 1)]);
+        w.0.tick(&TickInput::default());
+        assert!(w.chest_open().is_empty() && w.chest_open_slots().is_empty());
+        let cell = w.0.chest_items()[0].0;
+        // Stand on the deck beside the chest, on whichever side has deck.
+        let dz = if scene.0.cells.contains(&[cell[0], cell[1] - 1, cell[2] - 1]) {
+            -1
+        } else {
+            1
+        };
+        let o = w.0.raft_offset(1.0);
+        w.0.teleport([
+            f64::from(cell[0]) + 0.5 + o[0],
+            f64::from(cell[1]) + o[1],
+            f64::from(cell[2] + dz) + 0.5 + o[2],
+        ]);
+        for _ in 0..20 {
+            w.0.tick(&TickInput::default());
+        }
+        press_interact(&mut w, cell);
+        assert_eq!(w.chest_open(), cell.to_vec());
+        let slots = w.chest_open_slots();
+        assert_eq!(slots.len(), game::chests::slot_count_from_data().unwrap());
+        assert_eq!(&slots[..4], ["raw_beef", "raw_beef", "leather", ""]);
+        w.drain_events();
+
+        let mut sampler = InputSampler::new().unwrap_or_else(|_| panic!());
+        sampler.pick_chest_slot(2);
+        let tick = sampler.drain();
+        assert_eq!((tick.chest_slot(), tick.chest_close()), (2, false));
+        w.tick(&tick);
+        assert_eq!(w.hands(), "leather");
+        assert!(w.chest_open().is_empty() && w.chest_open_slots().is_empty());
+        let taken = format!(
+            "item_taken item=leather chest={},{},{} slot=2",
+            cell[0], cell[1], cell[2]
+        );
+        assert!(w.drain_events().contains(&taken));
+        let idle = sampler.drain();
+        assert_eq!((idle.chest_slot(), idle.chest_close()), (-1, false));
+
+        // Opening again and closing without a pick leaves the hands alone.
+        w.set_held("empty");
+        press_interact(&mut w, cell);
+        assert_eq!(w.chest_open(), cell.to_vec());
+        sampler.close_chest();
+        let tick = sampler.drain();
+        assert!(tick.chest_close());
+        w.tick(&tick);
+        assert!(w.chest_open().is_empty());
+        assert_eq!(w.chest_open_slots(), Vec::<String>::new());
     }
 }
 
