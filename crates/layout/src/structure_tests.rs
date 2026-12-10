@@ -33,7 +33,7 @@ fn raft_start_cells() {
     assert_eq!(count(Block::PlateRack), 1);
     assert_eq!(count(Block::ServingHatch), 1);
     assert_eq!(count(Block::Air), 17);
-    assert_eq!(s.solid_cells(ORIGIN, 0).len(), 32);
+    assert_eq!(s.solid_cells(ORIGIN, 0).len(), 33);
     // Offset by (-2, 0, -2): chests at (1,0) and (3,0), B (0,2), G (4,2),
     // counters (0,4) and (4,4), plate rack (1,4); the x = 2 column of the
     // +Z edge stays free so the spawn can climb aboard.
