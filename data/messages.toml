@@ -10,6 +10,9 @@
 # takes to fade out: about two seconds in all.
 hold_ticks = 30
 fade_ticks = 10
+# Sim ticks the selection outline stays on the last acted-on target after an
+# action, so the player sees what they acted on (design doc section 2).
+outline_hold_ticks = 6
 
 # Keyed by event name.
 [events]
