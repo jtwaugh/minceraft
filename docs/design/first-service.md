@@ -84,6 +84,8 @@ behaviour and nothing goes in SPEC.md.
   The panel is not dismissed by the player and the sim is never paused for it:
   it stays on screen for a fixed time over the new day, and the next day's
   gathering starts on the clock edge regardless. (Decided in #2422.)
+  Orders still open when service ends count in `asked` and are dropped; none
+  carry over to the next day. (Decided in #2421.)
 - **Events.** `order_opened`, `order_served`, `day_ended { served, asked }`.
 - **Play mode.** The root menu gets a "Play" entry that starts the raft scene
   with orders on, above "Test play (alpha)".
@@ -116,9 +118,6 @@ with `served = 1`.
 1. **Order arrival.** (author's question 1)
    - A. All N at the start of service (proposed; simplest, one draw, one edge).
    - B. One at a time through the phase, on a data interval; needs a per-tick timer and a rule for orders still open when service ends.
-2. **What happens to orders still open when service ends?** The author says an unserved order costs nothing. Options:
-   - A. They count in `asked` and are dropped (suggested).
-   - B. They carry over to the next day, which changes `asked` and needs a cap.
-3. **Where does the hatch go on the deck?** (note 1)
+2. **Where does the hatch go on the deck?** (note 1)
    - A. A new block `serving_hatch`, placed in an empty `raft_start` cell (suggested).
    - B. Reuse `counter` with a tag in the structure file, avoiding a new block and art, but the hatch would be indistinguishable on screen.

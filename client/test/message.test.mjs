@@ -15,6 +15,11 @@ const textOf = (line) => {
   return m.view().text;
 };
 
+test('the templates export the outline hold length', () => {
+  assert.equal(templates.outline_hold_ticks, 6);
+  assert.ok(Number.isInteger(templates.outline_hold_ticks) && templates.outline_hold_ticks > 0);
+});
+
 test('parseEvent splits the name and key=value fields', () => {
   assert.deepEqual(parseEvent('foraged position=1,2,3 yields=berries,seeds'), { name: 'foraged', position: '1,2,3', yields: 'berries,seeds' });
 });

@@ -15,7 +15,7 @@ function target(extra = {}) {
   return Object.assign(t, extra);
 }
 
-function setup(debug = true) {
+function setup(debug = true, sampler = new InputSampler()) {
   const canvas = target({
     locks: 0,
     requestPointerLock() {
@@ -30,7 +30,7 @@ function setup(debug = true) {
     },
   });
   const window = target();
-  const input = attachInput({ sampler: new InputSampler(), canvas, document, window, debug });
+  const input = attachInput({ sampler, canvas, document, window, debug });
   const fire = (t, type, props = {}) => {
     const e = Object.assign(new Event(type, { cancelable: true }), props);
     t.dispatchEvent(e);
@@ -83,6 +83,21 @@ test('keys, buttons and wheel become TickInput fields', () => {
   t = s.input.tick();
   assert.deepEqual([t.move_forward, t.secondary, t.secondary_held, t.tool_slot], [0, false, false, 2]);
   assert.equal(s.input.tick().tool_slot, null);
+});
+
+test('chest picks and closes queued on the sampler reach one tick, -1 as null', () => {
+  const sampler = new InputSampler();
+  const s = setup(true, sampler);
+  let t = s.input.tick();
+  assert.deepEqual([t.chest_slot, t.chest_close], [null, false]);
+  sampler.pick_chest_slot(3);
+  sampler.pick_chest_slot(1);
+  sampler.close_chest();
+  t = s.input.tick();
+  assert.deepEqual([t.chest_slot, t.chest_close], [1, true]);
+  t = s.input.tick();
+  assert.deepEqual([t.chest_slot, t.chest_close], [null, false]);
+  assert.equal(t.tool_slot, null);
 });
 
 test('a click between two ticks is not lost and acts once', () => {

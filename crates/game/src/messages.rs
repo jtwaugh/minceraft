@@ -28,6 +28,8 @@ pub struct Messages {
     pub hold_ticks: u32,
     /// Ticks it then takes to fade out.
     pub fade_ticks: u32,
+    /// Ticks the selection outline stays on the last acted-on target.
+    pub outline_hold_ticks: u32,
     /// Event name -> template.
     pub events: Vec<(String, String)>,
     /// Refusal reason name -> template.
@@ -70,6 +72,7 @@ impl Messages {
         Ok(Messages {
             hold_ticks: ticks("hold_ticks")?,
             fade_ticks: ticks("fade_ticks")?,
+            outline_hold_ticks: ticks("outline_hold_ticks")?,
             events: strings("events")?,
             reasons: strings("reasons")?,
         })
@@ -178,6 +181,13 @@ mod tests {
     }
 
     #[test]
+    fn outline_hold_is_a_few_ticks() {
+        let m = Messages::default_messages();
+        assert!(m.outline_hold_ticks > 0);
+        assert_eq!(m.outline_hold_ticks, 6);
+    }
+
+    #[test]
     fn placeholders_and_key_labels() {
         assert_eq!(placeholders("a {x} b {y}"), vec!["x", "y"]);
         assert!(placeholders("none").is_empty());
@@ -188,9 +198,15 @@ mod tests {
 
     #[test]
     fn bad_files_are_refused() {
-        let ok = "[timing]\nhold_ticks = 1\nfade_ticks = 1\n[events]\n[reasons]\n";
+        let ok =
+            "[timing]\nhold_ticks = 1\nfade_ticks = 1\noutline_hold_ticks = 1\n[events]\n[reasons]\n";
         assert!(Messages::parse(ok).is_ok());
         assert!(Messages::parse(&ok.replace("hold_ticks = 1", "hold_ticks = 0")).is_err());
+        assert!(Messages::parse(&ok.replace("outline_hold_ticks = 1\n", "")).is_err());
+        assert!(
+            Messages::parse(&ok.replace("outline_hold_ticks = 1", "outline_hold_ticks = 0"))
+                .is_err()
+        );
         assert!(Messages::parse(&ok.replace("[reasons]\n", "")).is_err());
         assert!(Messages::parse(&format!("{ok}too_far = 3\n")).is_err());
     }
