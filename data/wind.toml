@@ -62,6 +62,13 @@ channel_depth_ramp = 6.0  # blocks below H_wide at which the depth ramp reaches 
 channel_grad_ramp = 0.2   # |grad H| at which the slope ramp reaches 1
 channel_delta = 2.0       # half-width of the finite difference for grad H, blocks
 
+# Per-cell wind texture (docs/design/terrain-wind-shelter.md Phase B): the
+# client keeps a world-aligned texture_width x texture_width grid of terrain
+# cells around the player, each texture_cell_size blocks on a side. Both are
+# whole numbers above zero.
+texture_cell_size = 8     # edge of one texture cell, blocks
+texture_width = 32        # cells along one edge of the client's grid
+
 [roughness]
 "Rainforest" = 0.9
 "Forest" = 0.8

@@ -4,6 +4,7 @@
 use crate::data_error::{DataError, DataErrorKind, DataFile};
 use crate::wind_channel::ChannelParams;
 use crate::wind_exposure::ExposureParams;
+use crate::wind_grid::GridParams;
 use crate::wind_height::WindHeightParams;
 use crate::wind_roughness_config::ROUGHNESS_KEYS;
 use crate::wind_shelter::ShelterParams;
@@ -37,9 +38,11 @@ pub struct WindConfig {
     pub shelter: ShelterParams,
     /// Turning toward valley contours.
     pub channel: ChannelParams,
+    /// The client's per-cell wind texture.
+    pub texture: GridParams,
 }
 
-const KEYS: [&str; 26] = [
+const KEYS: [&str; 28] = [
     "front_size",
     "front_drift",
     "speed_scale",
@@ -66,6 +69,8 @@ const KEYS: [&str; 26] = [
     "channel_depth_ramp",
     "channel_grad_ramp",
     "channel_delta",
+    "texture_cell_size",
+    "texture_width",
 ];
 
 fn err(kind: DataErrorKind) -> DataError {
@@ -196,6 +201,24 @@ fn channel_params(root: &toml::value::Table) -> Result<ChannelParams, DataError>
     })
 }
 
+fn grid_params(root: &toml::value::Table) -> Result<GridParams, DataError> {
+    let p = GridParams {
+        cell_size: blocks(root, "texture_cell_size")?,
+        width: blocks(root, "texture_width")?,
+    };
+    if p.cell_size == 0 {
+        return Err(invalid(
+            "`texture_cell_size` must be a whole number of blocks above zero".into(),
+        ));
+    }
+    if p.width == 0 {
+        return Err(invalid(
+            "`texture_width` must be a whole number of cells above zero".into(),
+        ));
+    }
+    Ok(p)
+}
+
 impl WindConfig {
     /// The shipped `data/wind.toml`.
     pub fn default_from_data() -> Result<WindConfig, DataError> {
@@ -231,6 +254,7 @@ impl WindConfig {
             exposure: exposure_params(&root)?,
             shelter: shelter_params(&root)?,
             channel: channel_params(&root)?,
+            texture: grid_params(&root)?,
         };
         if config.speed_floor > config.speed_ceiling {
             return Err(invalid("need speed_floor <= speed_ceiling".into()));
@@ -521,6 +545,55 @@ mod tests {
             assert!(DEFAULT_WIND.contains(from), "{from}");
             assert_err_contains(parse(&DEFAULT_WIND.replace(from, to)), msg);
         }
+    }
+
+    #[test]
+    fn shipped_texture_keys_build_params() {
+        let c = WindConfig::default_from_data().unwrap();
+        assert_eq!(
+            c.texture,
+            GridParams {
+                cell_size: 8,
+                width: 32
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_bad_texture_values() {
+        let cases = [
+            (
+                "texture_cell_size = 8",
+                "texture_cell_size = 0",
+                "above zero",
+            ),
+            (
+                "texture_cell_size = 8",
+                "texture_cell_size = -8",
+                "whole number",
+            ),
+            (
+                "texture_cell_size = 8",
+                "texture_cell_size = 8.0",
+                "whole number",
+            ),
+            (
+                "texture_cell_size = 8",
+                "texture_cell_size = \"8\"",
+                "whole number",
+            ),
+            ("texture_width = 32", "texture_width = 0", "above zero"),
+            ("texture_width = 32", "texture_width = 2.5", "whole number"),
+        ];
+        for (from, to, msg) in cases {
+            assert!(DEFAULT_WIND.contains(from), "{from}");
+            let key = from.split(' ').next().unwrap();
+            let e = parse(&DEFAULT_WIND.replace(from, to)).unwrap_err();
+            assert_err_contains(Err::<(), _>(e), &format!("`{key}` must be"));
+            assert_err_contains(parse(&DEFAULT_WIND.replace(from, to)), msg);
+        }
+        let text = DEFAULT_WIND.replace("texture_cell_size = 8", "texture_cell_size = 1");
+        assert_eq!(parse(&text).unwrap().texture.cell_size, 1);
     }
 
     #[test]
