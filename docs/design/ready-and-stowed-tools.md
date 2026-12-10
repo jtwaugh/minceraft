@@ -7,7 +7,7 @@ superseded_by: ""
 phases:
   A: done
   B: done
-  C: todo
+  C: done
 ---
 
 ## Current state
@@ -19,7 +19,7 @@ phases:
 - Belt keys move `belt.selected` while carrying (`client/test/scripts/belt.input`); tools stay stowed. The rule is decided in #215 (`docs/design/basic-gameplay.md`, section 6; Phase 5 done).
 - Phase A is done (plan #2105; PRs #2043 `hud.ready`, #2047 ready-icon layout rect, #2186 faded icon drawn in the hands frame at `READY_ALPHA` in `client/hud.js`; `client/test/scripts/ready.input`). `hud.ready` is in the player observation.
 - Phase B is done (plan #2236; PRs #2249 `hud.stowed` in the model and player observation, #2251 dimmed belt slots and greyed selection frame, #2254 hands-frame pulse state in `client/controller.js`, #2264 pulse drawn via `pulseStyle` in `client/hud.js`; `client/test/scripts/stowed.input`).
-- Still missing: the "Hands full" message (Phase C). Its mechanism now has a doc, `docs/design/action-feedback.md` (Phase A done: `ActionRefused` with `hands_full` and `tools_stowed` reasons in `crates/game/src/events.rs`, `client/test/scripts/refusals.input`; the text "Hands full: drop with {drop_key}" is in `data/messages.toml`). The on-screen message line (`hud.message`, its Phase B) is not built, so nothing shows the text yet.
+- Phase C is done (plan #2362; PRs #2378 `ActionRefused` with action `select` and reason `hands_full` on a belt key while carrying, in `crates/game/src/walk.rs`; #2380 input cases in `client/test/scripts/stowed.input` expecting `hud.message` "Hands full: drop with Q"). The message line is built (`hud.message`, #2353).
 
 ## Reconciliation notes
 
