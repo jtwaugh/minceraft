@@ -12,7 +12,7 @@ use crate::wind_gust::gust_at;
 use crate::wind_height_cache::WindHeightCache;
 use crate::wind_roughness_cache::RoughnessCache;
 use crate::wind_roughness_config::RoughnessConfig;
-use crate::wind_terrain::terrain_wind_with;
+use crate::wind_terrain::{terrain_wind_with, TerrainWind};
 
 /// Roughness cells kept at once; eviction only costs a refill.
 const ROUGHNESS_CELLS: usize = 64;
@@ -89,6 +89,30 @@ impl Wind {
         self.at_with(|px, pz| heights.borrow_mut().lookup(px, pz), x, y, z, ticks)
     }
 
+    /// The terrain factors [`Wind::at`] applies at `(x, y, z)`: the front
+    /// wind after channelling, shelter and exposure, with the shelter and
+    /// exposure factors and the channel turn, before gusts and drag.
+    pub fn terrain_at(&self, x: f64, y: f64, z: f64, ticks: f64) -> TerrainWind {
+        let heights = &self.heights;
+        self.terrain_with(|px, pz| heights.borrow_mut().lookup(px, pz), x, y, z, ticks)
+            .1
+    }
+
+    /// The front wind and [`Wind::terrain_at`] over any `(H, H_wide)` source.
+    fn terrain_with(
+        &self,
+        height: impl Fn(f64, f64) -> (f64, f64),
+        x: f64,
+        y: f64,
+        z: f64,
+        ticks: f64,
+    ) -> ((f64, f64), TerrainWind) {
+        let front = front_wind(&self.noise, &self.cfg, x, z, ticks);
+        // The land-sea breeze (#1750), when built, is added to `front` here,
+        // before `terrain_wind`, so that shelter and channelling see it.
+        (front, terrain_wind_with(height, &self.cfg, front, x, y, z))
+    }
+
     /// [`Wind::at`] over any `(H, H_wide)` source.
     fn at_with(
         &self,
@@ -98,10 +122,7 @@ impl Wind {
         z: f64,
         ticks: f64,
     ) -> (f64, f64) {
-        let front = front_wind(&self.noise, &self.cfg, x, z, ticks);
-        // The land-sea breeze (#1750), when built, is added to `front` here,
-        // before `terrain_wind`, so that shelter and channelling see it.
-        let terrain = terrain_wind_with(height, &self.cfg, front, x, y, z);
+        let (front, terrain) = self.terrain_with(height, x, y, z, ticks);
         let (wx, wz) = terrain.wind;
         let gust = gust_at(&self.noise, &self.cfg, front, x, z, ticks);
         let scale = ((1.0 + self.cfg.gust_strength * gust).max(0.0) - 1.0) * terrain.shelter;
@@ -192,6 +213,116 @@ mod tests {
         let w = Wind::new(12345, cfg(), &rc());
         for (x, z, t) in grid().into_iter().step_by(17) {
             assert_eq!(w.at_with(flat, x, 64.0, z, t), pre_terrain(&w, x, z, t));
+        }
+    }
+
+    /// Points and `Wind::at` values recorded before `terrain_at` existed
+    /// (ticket #2401), so the split of `at` into shared pieces changes nothing.
+    const GOLDEN: [((f64, f64, f64, f64), (f64, f64)); 4] = [
+        (
+            (-4000.0, 50.0, -3000.0, 0.0),
+            (-2.491882660465466, 1.2433025280662637),
+        ),
+        (
+            (-1046.0, 68.0, 460.0, 4000.0),
+            (5.625932227819797, -5.949888646791632),
+        ),
+        (
+            (1908.0, 59.0, 2882.0, 30000.0),
+            (7.609953527091497, -7.386909805946446),
+        ),
+        (
+            (217.0, 95.0, -1443.0, 4000.0),
+            (2.6565952256471754, 11.702243451880014),
+        ),
+    ];
+
+    #[test]
+    fn at_values_are_unchanged() {
+        let w = Wind::new(12345, cfg(), &rc());
+        let got: Vec<_> = GOLDEN
+            .iter()
+            .map(|&((x, y, z, t), _)| w.at(x, y, z, t))
+            .collect();
+        let want: Vec<_> = GOLDEN.iter().map(|&(_, v)| v).collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn terrain_at_is_the_wind_before_gusts_and_drag() {
+        // Gusts, drag and the clamp off: `at` is exactly the terrain vector.
+        let mut c = cfg();
+        c.gust_strength = 0.0;
+        c.direction_wobble = 0.0;
+        c.speed_floor = 0.0;
+        c.speed_ceiling = 1e9;
+        let still = RoughnessConfig {
+            roughness_drag: 0.0,
+            ..rc()
+        };
+        let bare = Wind::new(12345, c, &still);
+        let full = Wind::new(12345, cfg(), &rc());
+        for (i, (x, z, t)) in grid().into_iter().step_by(23).enumerate() {
+            let y = 50.0 + (i % 7) as f64 * 9.0;
+            let terrain = bare.terrain_at(x, y, z, t);
+            assert_eq!(bare.at(x, y, z, t), terrain.wind);
+            // Under the shipped keys, gusts scaled by the returned shelter,
+            // then drag and the clamp, rebuild `at` exactly.
+            let got = full.terrain_at(x, y, z, t);
+            assert_eq!(full.at(x, y, z, t), after_terrain(&full, &got, x, z, t));
+            assert!(got.turn.abs() <= 1.0 && got.exposure > 0.0);
+            // The turn is the sine of the angle from the front wind.
+            let (fx, fz) = front_wind(&full.noise, &full.cfg, x, z, t);
+            let (wx, wz) = got.wind;
+            let (lf, lw) = ((fx * fx + fz * fz).sqrt(), (wx * wx + wz * wz).sqrt());
+            if lf > full.cfg.shelter.epsilon && lw > full.cfg.shelter.epsilon {
+                assert!((got.turn - (fx * wz - fz * wx) / (lf * lw)).abs() < 1e-12);
+            }
+        }
+    }
+
+    /// `Wind::at` rebuilt from a terrain result: gusts, drag, clamp.
+    fn after_terrain(w: &Wind, t: &TerrainWind, x: f64, z: f64, ticks: f64) -> (f64, f64) {
+        let front = front_wind(&w.noise, &w.cfg, x, z, ticks);
+        let (wx, wz) = t.wind;
+        let gust = gust_at(&w.noise, &w.cfg, front, x, z, ticks);
+        let scale = ((1.0 + w.cfg.gust_strength * gust).max(0.0) - 1.0) * t.shelter;
+        let wob = w.cfg.direction_wobble * gust * t.shelter;
+        let ([mx, mz], [gx, gz]) = wind_drag::apply(
+            [wx, wz],
+            [wx * scale - wz * wob, wz * scale + wx * wob],
+            w.roughness_at(x, z),
+            GROUND,
+            &w.drag,
+        );
+        let (wx, wz) = (mx + gx, mz + gz);
+        let speed = (wx * wx + wz * wz).sqrt();
+        if speed == 0.0 {
+            return (0.0, 0.0);
+        }
+        let k = speed.clamp(w.cfg.speed_floor, w.cfg.speed_ceiling) / speed;
+        (wx * k, wz * k)
+    }
+
+    #[test]
+    fn terrain_at_cold_warm_and_evicting_caches_agree() {
+        let pts: Vec<_> = grid().into_iter().step_by(41).collect();
+        let y = |i: usize| 48.0 + (i % 5) as f64 * 11.0;
+        let a = Wind::new(77, cfg(), &rc());
+        let cold: Vec<_> = pts
+            .iter()
+            .enumerate()
+            .map(|(i, &(x, z, t))| a.terrain_at(x, y(i), z, t))
+            .collect();
+        let warm: Vec<_> = pts
+            .iter()
+            .enumerate()
+            .map(|(i, &(x, z, t))| a.terrain_at(x, y(i), z, t))
+            .collect();
+        assert_eq!(cold, warm);
+        let tiny = Wind::with_height_cells(77, cfg(), &rc(), 1);
+        for (i, &(x, z, t)) in pts.iter().enumerate().rev() {
+            assert_eq!(tiny.terrain_at(x, y(i), z, t), cold[i]);
         }
     }
 
