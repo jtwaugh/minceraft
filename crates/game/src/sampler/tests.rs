@@ -157,3 +157,17 @@ fn second_press_after_window_or_released_does_not_sprint() {
     s.key_up("KeyW");
     assert!(!s.drain().sprint);
 }
+
+#[test]
+fn chest_pick_and_close_reach_one_tick_only() {
+    let mut s = sampler();
+    let t = s.drain();
+    assert_eq!((t.chest_slot, t.chest_close), (None, false));
+    s.pick_chest_slot(5);
+    s.pick_chest_slot(2);
+    s.close_chest();
+    let t = s.drain();
+    assert_eq!((t.chest_slot, t.chest_close), (Some(2), true));
+    let t = s.drain();
+    assert_eq!((t.chest_slot, t.chest_close), (None, false));
+}

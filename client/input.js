@@ -31,7 +31,7 @@ const MOUSE_KEYS = ['MouseLeft', null, 'MouseRight']; // MouseEvent.button 0, 1,
 
 const TICK_FIELDS = [
   'move_forward', 'move_strafe', 'yaw', 'pitch', 'jump', 'sneak', 'sprint', 'primary',
-  'secondary', 'secondary_held', 'interact', 'drop', 'tool_slot',
+  'secondary', 'secondary_held', 'interact', 'drop', 'tool_slot', 'chest_slot', 'chest_close',
 ];
 
 export function attachInput({ sampler, canvas, document, window, debug = false }) {
@@ -163,6 +163,7 @@ export function attachInput({ sampler, canvas, document, window, debug = false }
       const out = {};
       for (const f of TICK_FIELDS) out[f] = t[f];
       out.tool_slot = out.tool_slot < 0 ? null : out.tool_slot;
+      out.chest_slot = out.chest_slot < 0 ? null : out.chest_slot;
       t.free();
       return out;
     },
