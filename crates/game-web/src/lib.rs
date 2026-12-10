@@ -1036,6 +1036,7 @@ mod tests {
         assert_eq!(m.reason_texts()[i], "Hands full: drop with {drop_key}");
         assert_eq!(m.drop_key(), "Q");
         assert_eq!((m.hold_ticks(), m.fade_ticks()), (30, 10));
+        assert_eq!(m.outline_hold_ticks(), 6);
         assert_eq!(m.event_names().len(), m.event_texts().len());
     }
 
@@ -1503,6 +1504,11 @@ impl MessageTemplates {
     #[wasm_bindgen(getter)]
     pub fn fade_ticks(&self) -> u32 {
         self.messages.fade_ticks
+    }
+    /// Ticks the selection outline stays on the last acted-on target.
+    #[wasm_bindgen(getter)]
+    pub fn outline_hold_ticks(&self) -> u32 {
+        self.messages.outline_hold_ticks
     }
     /// Label of the drop key (`data/input.toml`), e.g. `Q`.
     #[wasm_bindgen(getter)]
