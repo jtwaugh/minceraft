@@ -54,3 +54,34 @@ press Escape
 frame 50 x2
 expect mode = walk
 expect hands = none
+
+case a pick or escape on a short frame does not reopen the chest
+start walk raft debug
+click
+lock
+stand chest
+press Backquote
+type give item raw_beef
+press Enter
+lock
+frame 50 x2
+press KeyE
+frame 50 x2
+press KeyE
+frame 50 x2
+expect mode = chest
+pick chest 1
+frame 5
+expect mode = walk
+frame 50 x2
+expect mode = walk
+press KeyE
+frame 50 x2
+press KeyE
+frame 50 x2
+expect mode = chest
+press Escape
+frame 5
+expect mode = walk
+frame 50 x2
+expect mode = walk

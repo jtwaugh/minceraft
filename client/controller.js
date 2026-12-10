@@ -83,6 +83,7 @@ export function createController({ input, walk, fly, clock, document, flying = f
 
   let respawning = false; // respawn queued, the sim has not yet run it
   let freed = 0;
+  let simChest = false; // the sim had a chest open last frame, so a pick or Escape still pending is not a new open
   let pulseLeft = 0; // seconds of hands-frame pulse left
   const streamRegions = (eye) => {
     const centre = regionOf(eye[0], eye[2]);
@@ -124,8 +125,9 @@ export function createController({ input, walk, fly, clock, document, flying = f
         eye = stepWalk(walk, ticks, alpha, () => input.drain());
       }
       const openChest = state.flying ? [] : walk.chest_open();
-      if (openChest.length && !input.chest) input.openChest();
+      if (openChest.length && !simChest && !input.chest) input.openChest();
       else if (!openChest.length && input.chest) input.closeChest({ relock: true });
+      simChest = openChest.length > 0;
       const chest = openChest.length ? { cell: Array.from(openChest), slots: Array.from(walk.chest_open_slots(), (n) => n || null) } : null;
       if (regions) state.regions = streamRegions(eye);
       const goal = sprintFov.base + (!state.flying && walk.sprinting() ? sprintFov.extra : 0);
