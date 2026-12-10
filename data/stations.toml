@@ -22,3 +22,7 @@ surface = false
 [[station]]
 name = "plate_rack"
 surface = false
+
+[[station]]
+name = "serving_hatch"
+surface = false

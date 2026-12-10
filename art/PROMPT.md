@@ -101,6 +101,9 @@ counter_top (smooth light tan worktop with a few scattered grain
 pixels), counter_side (a light lip and a dark shadow line over brown
 cabinet boards), plate_rack (a dark wooden frame holding a stack of
 off-white plates with light gray rims),
+serving_hatch_top (tan boards framed by a dark brown rim around a dark
+opening with a brown shelf), serving_hatch_side (brown boards under a tan
+lid edge with a dark serving slot over a light gray sill),
 chest_top (tan boards framed by a 1-pixel dark brown rim), chest_side
 (plain brown boards under a tan lid edge and a dark seam),
 chest_front (the same boards with the lid seam and a light gray latch),

@@ -31,8 +31,9 @@ fn raft_start_cells() {
     assert_eq!(count(Block::Chest), 2);
     assert_eq!(count(Block::Counter), 2);
     assert_eq!(count(Block::PlateRack), 1);
-    assert_eq!(count(Block::Air), 18);
-    assert_eq!(s.solid_cells(ORIGIN, 0).len(), 32);
+    assert_eq!(count(Block::ServingHatch), 1);
+    assert_eq!(count(Block::Air), 17);
+    assert_eq!(s.solid_cells(ORIGIN, 0).len(), 33);
     // Offset by (-2, 0, -2): chests at (1,0) and (3,0), B (0,2), G (4,2),
     // counters (0,4) and (4,4), plate rack (1,4); the x = 2 column of the
     // +Z edge stays free so the spawn can climb aboard.
@@ -41,6 +42,7 @@ fn raft_start_cells() {
     assert!(has(98, -40, Block::ButcherBlock) && has(102, -40, Block::Griddle));
     assert!(has(98, -38, Block::Counter) && has(102, -38, Block::Counter));
     assert!(has(99, -38, Block::PlateRack) && has(100, -38, Block::Air));
+    assert!(has(100, -39, Block::ServingHatch));
     // Each chest's +Z face points at a free deck cell.
     assert!(has(99, -41, Block::Air) && has(101, -41, Block::Air));
 }
