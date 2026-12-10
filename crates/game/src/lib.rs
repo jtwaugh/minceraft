@@ -62,6 +62,7 @@ pub mod wind_drag;
 pub mod wind_exposure;
 pub mod wind_field;
 pub mod wind_front;
+pub mod wind_grid;
 pub mod wind_gust;
 pub mod wind_height;
 pub mod wind_height_cache;

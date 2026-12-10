@@ -8,6 +8,7 @@ use crate::wind::WindNoise;
 use crate::wind_config::WindConfig;
 use crate::wind_drag::{self, DragParams};
 use crate::wind_front::front_wind;
+use crate::wind_grid::TerrainCell;
 use crate::wind_gust::gust_at;
 use crate::wind_height_cache::WindHeightCache;
 use crate::wind_roughness_cache::RoughnessCache;
@@ -96,6 +97,25 @@ impl Wind {
         let heights = &self.heights;
         self.terrain_with(|px, pz| heights.borrow_mut().lookup(px, pz), x, y, z, ticks)
             .1
+    }
+
+    /// The `n x n` block of world-aligned texture cells with corner cell
+    /// `(origin_cx, origin_cz)`, row-major (index `k * n + i` is cell
+    /// `(origin_cx + i, origin_cz + k)`); cells are `texture.cell_size`
+    /// blocks wide. Each cell is [`Wind::terrain_at`] at the cell centre and
+    /// height `y`, reduced to its unit direction and `shelter * exposure`, so
+    /// it depends only on the seed, the cell index, `y` and `ticks`.
+    pub fn terrain_grid(
+        &self,
+        origin_cx: i32,
+        origin_cz: i32,
+        n: usize,
+        y: f64,
+        ticks: f64,
+    ) -> Vec<TerrainCell> {
+        self.cfg.texture.fill(origin_cx, origin_cz, n, |x, z| {
+            self.terrain_at(x, y, z, ticks)
+        })
     }
 
     /// The front wind and [`Wind::terrain_at`] over any `(H, H_wide)` source.
@@ -323,6 +343,65 @@ mod tests {
         let tiny = Wind::with_height_cells(77, cfg(), &rc(), 1);
         for (i, &(x, z, t)) in pts.iter().enumerate().rev() {
             assert_eq!(tiny.terrain_at(x, y(i), z, t), cold[i]);
+        }
+    }
+
+    #[test]
+    fn terrain_grid_cells_match_terrain_at_and_overlapping_grids_agree() {
+        let w = Wind::new(12345, cfg(), &rc());
+        let p = w.cfg.texture;
+        let (y, t) = (70.0, 4000.0);
+        let a = w.terrain_grid(-7, 3, 6, y, t);
+        assert_eq!(a.len(), 36);
+        // A second grid shifted by (4, -2) cells shares a 2 x 4 block.
+        let b = w.terrain_grid(-3, 1, 6, y, t);
+        let mut shared = 0;
+        for k in 0..6usize {
+            for i in 0..6usize {
+                let (cx, cz) = (-7 + i as i32, 3 + k as i32);
+                let cell = a[k * 6 + i];
+                let got = w.terrain_at(p.centre(cx), y, p.centre(cz), t);
+                assert_eq!(cell, TerrainCell::from_terrain(&got));
+                assert!((cell.factor - got.shelter * got.exposure).abs() < 1e-12);
+                let (bi, bk) = (cx + 3, cz - 1);
+                if (0..6).contains(&bi) && (0..6).contains(&bk) {
+                    assert_eq!(cell, b[bk as usize * 6 + bi as usize]);
+                    shared += 1;
+                }
+            }
+        }
+        assert_eq!(shared, 8);
+    }
+
+    #[test]
+    fn terrain_grid_cold_warm_and_evicting_caches_agree() {
+        let warm = Wind::new(77, cfg(), &rc());
+        let (y, t) = (66.0, 30000.0);
+        let first = warm.terrain_grid(10, -20, 12, y, t);
+        assert_eq!(warm.terrain_grid(10, -20, 12, y, t), first);
+        let tiny = Wind::with_height_cells(77, cfg(), &rc(), 1);
+        assert_eq!(tiny.terrain_grid(10, -20, 12, y, t), first);
+        assert_eq!(
+            Wind::new(77, cfg(), &rc()).terrain_grid(10, -20, 12, y, t),
+            first
+        );
+        assert!(first.iter().any(|c| c.factor != 1.0));
+    }
+
+    #[test]
+    fn terrain_grid_in_calm_wind_has_no_nan() {
+        let mut c = cfg();
+        c.speed_scale = 0.0;
+        let calm = Wind::new(12345, c, &rc());
+        for cell in calm.terrain_grid(-3, -3, 8, 65.0, 0.0) {
+            assert_eq!(cell.dir, (0.0, 0.0));
+            assert!(cell.factor.is_finite() && cell.factor > 0.0);
+        }
+        let w = Wind::new(12345, cfg(), &rc());
+        for cell in w.terrain_grid(-3, -3, 8, 65.0, 0.0) {
+            let (dx, dz) = cell.dir;
+            assert!(cell.factor.is_finite() && dx.is_finite() && dz.is_finite());
+            assert!(((dx * dx + dz * dz).sqrt() - 1.0).abs() < 1e-12 || (dx, dz) == (0.0, 0.0));
         }
     }
 
