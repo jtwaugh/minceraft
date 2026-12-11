@@ -103,7 +103,8 @@ impl Session {
     }
 
     fn on_raft() -> Session {
-        let w = Walker::in_raft_scene(raft_scene()).unwrap();
+        let mut w = Walker::in_raft_scene(raft_scene()).unwrap();
+        w.set_supplies(Vec::new());
         Session {
             w,
             events: vec![],

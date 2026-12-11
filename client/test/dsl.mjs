@@ -96,7 +96,7 @@
 // wind.dir.x|z, wind.strength, wind.sway (the per-frame windstate.js result for the eye, the walk's wind pin
 // and the reduced-motion setting, as of the last frame), wind.readout (the debug overlay's wind line),
 // particles (live particles: a burst per `forage_missed` event, gone after about 0.6 s of frames),
-// events.foraged (`foraged` events seen since the case began), events.overbudget (stream only: frames whose work,
+// events.foraged (`foraged` events seen since the case began), events.entered_water (likewise), events.overbudget (stream only: frames whose work,
 // as counted for the work paths, went over a budget in client/workbudget.js; each is an event
 // `overbudget <field>=<value> ...` naming the fields over, e.g. `expect no event overbudget`),
 // events (number of events seen since the case began), sim_tick (the sim's tick count), paused, animals (alive or dying), animals.dying (how many are dying), animals.hurt (how many are flashing), bobber (none|flying|floating|resting|dipping; a cast is a secondary press with the rod held), bobber.near <x> <y> <z> <r> (1 if the bobber is within r blocks of that point, else 0), fish (fish in the world), fish.near <x> <y> <z> <r> (fish within r blocks of that point; the path takes arguments: `expect fish.near 10 64 3 5 = 1`).
@@ -327,6 +327,7 @@ function read(w, path) {
   }
   if (path === 'particles') return s.particleCount;
   if (path === 'events.foraged') return w.events.filter((e) => e.startsWith('foraged ')).length;
+  if (path === 'events.entered_water') return w.events.filter((e) => e.startsWith('entered_water')).length;
   if (path === 'events.overbudget') {
     if (!w.most) throw new Error(`${path} needs \`start ... stream\``);
     return w.events.filter((e) => e.startsWith('overbudget ')).length;
