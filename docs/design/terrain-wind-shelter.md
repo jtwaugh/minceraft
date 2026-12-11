@@ -6,12 +6,13 @@ source: "#1788"
 superseded_by: ""
 phases:
   A: done
-  B: todo
+  B: done
 ---
 
 ## Current state
 
 - **Phase A done (plan #2350).** `Wind::at(x, y, z, ticks)` applies `terrain_wind` (PR #2383), the `game-web` export and client pass `y` (PR #2385), behaviour tests on a real seed (PR #2386) and determinism, continuity and unchanged-world tests (PR #2387) have landed. The bullets below pre-date this and describe the code before Phase A; the breeze, Phase B texture and readout lines are still not built.
+- **Phase B done (plan #2400).** The terrain factors are exposed from `terrain_wind` (PR #2426), the per-cell terrain grid and texture cell size key (PR #2435) and `game-web` exports (PR #2436) landed, then the client `windtexture.js` world-aligned grid (PR #2437), the sway shader sampling the per-cell wind texture (PR #2438) and the exposure, shelter and channel-turn readout lines (PR #2460). The bullets below pre-date this. The frame-time and "hills feel windy" checks stay `[manual check]`.
 Checked against `master` (1c91663).
 
 - **Wind is built.** `docs/design/wind.md` has both phases `done`: `crates/game/src/wind_field.rs` (`Wind::at(x, z, ticks)`), `wind_front.rs`, `wind_gust.rs`, `data/wind.toml`, the `game-web` `Wind` export (`crates/game-web/src/lib.rs`), and the client sway, readout and pin (`client/windstate.js`, `sway.js`, `windreadout.js`). `docs/design/biome-roughness-wind.md` Phase A has also landed in `Wind::at` (`wind_roughness*.rs`, `wind_drag.rs`).
