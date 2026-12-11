@@ -138,6 +138,7 @@ def started_report(snap, now):
     from factory_stalled_tickets import state_of
     words = {"running": "Claude is building it", "starting": "just started",
              "open-pr": "the tick opens its PR on the next tick", "restart": "the tick starts it again",
+             "stopped": "WAITING ON YOU: the implementer stopped and asked",
              "asked": "WAITING ON YOU: question open", "ask": "WAITING ON YOU: asks on the next tick"}
     lines, stuck = [], 0
     for t in sorted(snap.issues, key=lambda i: i["number"]):
