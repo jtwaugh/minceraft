@@ -6,6 +6,7 @@
 //   ?seed=S      world seed: an integer, or any text (hashed as the viewer does; default 12345)
 //   ?scene=raft  the Phase 3 test scene: a flat sea, a raft rocking on the scripted swell,
 //                and the player swimming in front of it (default: generated terrain)
+//   ?play=1      orders on in the sim (the Play menu entry; without it they stay off)
 //   ?mode=fly    start in the debug fly camera (default walk); F toggles while playing
 //   ?blend=R     biome colour blend radius, 0 to 7 (default: the legend's)
 //   ?plants=D    plant draw distance in blocks (default 48)
@@ -73,7 +74,7 @@ import { FrameTimes, FRAME_BUDGET_MS } from './frametimes.js';
 import { parsePixelMode, PIXEL_UNIFORMS } from './pixelmode.js';
 import { debugEnabled } from './debug.js';
 import { parseBlend } from './blend.js';
-import { sceneById } from './scenes.js';
+import { sceneById, playEnabled } from './scenes.js';
 import { parseSeed } from './seed.js';
 import { History, complete, nameLists } from './consolelogic.js';
 import { OutputBuffer, createConsoleUI } from './consoleui.js';
@@ -426,6 +427,7 @@ const sampler = new InputSampler();
 const scene = raftScene ? new Scene() : null;
 // Terrain streams around the player (data/streaming.toml); the raft scene is one fixed sea.
 const walk = scene ? Walk.in_scene(scene) : Walk.streamed(seed, CHUNK / 2, 127, CHUNK / 2);
+if (playEnabled(location.search)) walk.set_orders_on(true); // ?play=1: service starts draw orders
 if (!scene) { // stand on the highest block of the spawn column
   let top = 127;
   while (top > 0 && !walk.block_at(CHUNK / 2, top, CHUNK / 2)) top--;

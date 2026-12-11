@@ -5,19 +5,20 @@ import { menuModel, menuScale, menuDebug, renderMenu, pixelLabels, PANEL, SEA_TI
 import { SCENES } from '../scenes.js';
 
 test('menu links are relative and cover every scene', () => {
-  const [world, play] = menuModel(true, false);
+  const [world, orders, play] = menuModel(true, false);
   assert.equal(world.href, 'viewer/');
+  assert.equal(orders.href, 'client/?scene=raft&play=1');
   assert.equal(play.href, 'client/');
   assert.equal(play.alpha, true);
   assert.equal(play.scenes.length, SCENES.length);
   assert.deepEqual(play.scenes.map((s) => s.href), ['client/', 'client/?scene=raft']);
-  for (const e of [world, play, ...play.scenes]) assert.doesNotMatch(e.href, /^(\/|[a-z]+:)/);
+  for (const e of [world, orders, play, ...play.scenes]) assert.doesNotMatch(e.href, /^(\/|[a-z]+:)/);
 });
 
 test('alpha off hides Test play unless debug', () => {
-  assert.equal(menuModel(false, false).length, 1);
+  assert.equal(menuModel(false, false).length, 2);
   const m = menuModel(false, true);
-  assert.equal(m[1].alpha, false);
+  assert.equal(m[2].alpha, false);
 });
 
 test('menuDebug reads ?debug=1', () => {
@@ -27,7 +28,7 @@ test('menuDebug reads ?debug=1', () => {
 
 test('model carries a label without the alpha suffix', () => {
   for (const e of menuModel(true, false)) assert.doesNotMatch(e.label, /\(alpha\)/);
-  assert.equal(menuModel(true, false)[1].alpha, true);
+  assert.equal(menuModel(true, false)[2].alpha, true);
 });
 
 test('panel and sea tiles exist in the tileset with the expected sizes', async () => {
@@ -121,7 +122,7 @@ function fakeDoc() {
 test('Test play opens a picker with the seed box and the two scenes', () => {
   const doc = fakeDoc();
   renderMenu(doc, doc.root, menuModel(true, false));
-  const [world, play] = doc.root.children;
+  const [world, , play] = doc.root.children;
   assert.equal(world.querySelector('a').dataset.label, 'World gen');
   const toggle = play.querySelector('button');
   const picker = play.querySelector('.picker');
@@ -147,7 +148,7 @@ test('pixelLabels draws every label in the pixel font and keeps the text as aria
   doc.querySelectorAll = doc.root.querySelectorAll;
   pixelLabels(doc, set, 2);
   const labels = doc.root.querySelectorAll('[data-label]');
-  assert.deepEqual(labels.map((el) => el.dataset.label), ['World gen', 'Test play', 'alpha', 'Seed', 'Random', 'Open world', 'Raft']);
+  assert.deepEqual(labels.map((el) => el.dataset.label), ['World gen', 'Play', 'Test play', 'alpha', 'Seed', 'Random', 'Open world', 'Raft']);
   for (const el of labels) {
     assert.equal(el.attrs['aria-label'], el.dataset.label);
     assert.deepEqual(el.children.map((c) => c.tag), ['canvas']);
