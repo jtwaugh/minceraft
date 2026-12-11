@@ -268,9 +268,7 @@ const WHITE = [1, 1, 1];
 function tintFor(ctx, b, grass, leaf, water, dry) {
   switch (b) {
     case B.grass: case B.tall_grass: case B.large_fern: case B.broadleaf: return grass;
-    // dry grass takes the grass tint until the dry ramp exists
-    case B.tall_grass_double_lower: case B.tall_grass_double_upper:
-    case B.dry_grass: case B.dry_grass_tall_lower: case B.dry_grass_tall_upper: return grass;
+    case B.tall_grass_double_lower: case B.tall_grass_double_upper: return grass;
     case B.fern_double_lower: case B.fern_double_upper:
     case B.cattail_lower: case B.cattail_upper:
     case B.fern: return grass.map((v) => v * 0.88);
