@@ -125,6 +125,7 @@ fn session(put_down: bool) -> (Walker, RaftScene, [i32; 3]) {
     let scene = raft_scene();
     let cell = counter(&scene);
     let mut w = Walker::in_raft_scene(scene.clone()).unwrap();
+    w.set_supplies(Vec::new());
     stand_beside(&mut w, &scene, cell, true);
     if put_down {
         press(&mut w, cell);
@@ -203,6 +204,7 @@ fn stored() -> (Walker, RaftScene, [i32; 3]) {
     let scene = raft_scene();
     let cell = chest(&scene);
     let mut w = Walker::in_raft_scene(scene.clone()).unwrap();
+    w.set_supplies(Vec::new());
     let empty = w.world_hash();
     stand_beside(&mut w, &scene, cell, true);
     press(&mut w, cell);

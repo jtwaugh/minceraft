@@ -32,10 +32,10 @@ expect hands = none
 press KeyE
 frame 50 x2
 expect mode = chest
-expect chest.slot.1 = raw_beef
-expect chest.slot.2 = leather
-expect chest.slot.3 = raw_pork
-pick chest 2
+expect chest.slot.9 = raw_beef
+expect chest.slot.10 = leather
+expect chest.slot.11 = raw_pork
+pick chest 10
 frame 50 x2
 expect mode = walk
 expect hands = leather
@@ -46,62 +46,6 @@ start walk raft debug
 click
 lock
 stand chest
-press Backquote
-type give item raw_beef
-press Enter
-lock
-frame 50 x2
-press KeyE
-frame 50 x2
-press Backquote
-type give item raw_beef
-press Enter
-lock
-frame 50 x2
-press KeyE
-frame 50 x2
-press Backquote
-type give item raw_beef
-press Enter
-lock
-frame 50 x2
-press KeyE
-frame 50 x2
-press Backquote
-type give item raw_beef
-press Enter
-lock
-frame 50 x2
-press KeyE
-frame 50 x2
-press Backquote
-type give item raw_beef
-press Enter
-lock
-frame 50 x2
-press KeyE
-frame 50 x2
-press Backquote
-type give item raw_beef
-press Enter
-lock
-frame 50 x2
-press KeyE
-frame 50 x2
-press Backquote
-type give item raw_beef
-press Enter
-lock
-frame 50 x2
-press KeyE
-frame 50 x2
-press Backquote
-type give item raw_beef
-press Enter
-lock
-frame 50 x2
-press KeyE
-frame 50 x2
 press Backquote
 type give item raw_beef
 press Enter

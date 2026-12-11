@@ -4590,11 +4590,12 @@ mod tests {
                 let before = w.movement_state();
                 w.tick(input);
                 Walker::emit_movement(&mut want, before, w.movement_state());
-                got.extend(
-                    w.drain_events()
-                        .into_iter()
-                        .filter(|e| !matches!(e, GameEvent::Landed { .. })),
-                );
+                got.extend(w.drain_events().into_iter().filter(|e| {
+                    !matches!(
+                        e,
+                        GameEvent::Landed { .. } | GameEvent::ChestRestocked { .. }
+                    )
+                }));
                 if stop_grounded && w.player().on_ground {
                     break;
                 }

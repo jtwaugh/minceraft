@@ -151,6 +151,7 @@ fn three_deposited() -> (Walker, [i32; 3]) {
     let scene = raft_scene();
     let cell = first(&scene, Block::Chest);
     let mut w = Walker::in_raft_scene(scene.clone()).unwrap();
+    w.set_supplies(Vec::new());
     w.set_commands(default_registry().unwrap());
     stand_beside(&mut w, &scene, cell, false);
     for item in ["raw_beef", "leather", "feather"] {
@@ -268,6 +269,7 @@ fn empty_hands_on_a_counter_open_nothing() {
     let scene = raft_scene();
     let cell = first(&scene, Block::Counter);
     let mut w = Walker::in_raft_scene(scene.clone()).unwrap();
+    w.set_supplies(Vec::new());
     stand_beside(&mut w, &scene, cell, false);
     press(&mut w, cell);
     assert_eq!(w.open_chest(), None);

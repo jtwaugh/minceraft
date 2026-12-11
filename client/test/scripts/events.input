@@ -35,6 +35,6 @@ stand field
 frame 50 x2
 expect no event entered_water
 down KeyW
-until events > 0
+until events.entered_water > 0
 up KeyW
 expect event entered_water player=player

@@ -1333,6 +1333,31 @@ mod give_tests {
     }
 
     #[test]
+    fn give_tool_knife_takes_the_free_slot_and_selects_it() {
+        let mut w = walker();
+        run(&mut w, &["give tool knife"]);
+        let s = w.player_state();
+        assert_eq!(s.tool_belt[4], tool("knife"));
+        assert_eq!(s.selected, 4);
+    }
+
+    #[test]
+    fn the_cooking_items_are_in_the_table() {
+        let items = crate::items::Items::default_items();
+        for n in [
+            "rice_grains",
+            "nori",
+            "cucumber",
+            "salmon_slices",
+            "cooked_rice",
+            "cucumber_slices",
+            "plate",
+        ] {
+            assert!(items.has_item(n), "{n}");
+        }
+    }
+
+    #[test]
     fn give_item_fills_empty_hands() {
         let mut w = walker();
         assert_eq!(run(&mut w, &["give item seeds"]), vec!["gave item seeds"]);

@@ -123,3 +123,37 @@ item = "seeds"
 chance = 8
 # Holding secondary retries every this many ticks, on a newly targeted block.
 repeat_ticks = 4
+
+# Cooking (docs/design/cooking-stations.md sections 4.1, 4.2 and 5). The knife
+# is not on the starting belt; `give tool knife` puts it in the free slot.
+[[tool]]
+name = "knife"
+label = "Knife"
+
+[[item]]
+name = "rice_grains"
+label = "Rice grains"
+
+[[item]]
+name = "nori"
+label = "Nori"
+
+[[item]]
+name = "cucumber"
+label = "Cucumber"
+
+[[item]]
+name = "salmon_slices"
+label = "Salmon slices"
+
+[[item]]
+name = "cooked_rice"
+label = "Cooked rice"
+
+[[item]]
+name = "cucumber_slices"
+label = "Cucumber slices"
+
+[[item]]
+name = "plate"
+label = "Plate"
