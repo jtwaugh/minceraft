@@ -1,0 +1,53 @@
+# Serving at the hatch (docs/design/first-service.md Phase A): orders on, a carried
+# item closes a matching open order, and a wrong item is refused and changes nothing.
+
+case a wrong item is refused and changes nothing
+start walk raft orders
+click
+lock
+frame 50 x2
+expect phase = gathering
+expect hud.orders.count = 0
+until phase = service
+frame 50 x2
+expect hud.orders.count = 3
+expect hud.orders.asked = 3
+expect hud.orders.served = 0
+give raw_beef
+stand hatch
+press KeyE
+frame 50 x2
+expect event action_refused action=serve reason=not_ordered
+expect hands = raw_beef
+expect hud.orders.count = 3
+expect hud.orders.served = 0
+
+case an ordered item is served at the hatch
+start walk raft orders
+click
+lock
+until phase = service
+frame 50 x2
+expect hud.orders.count = 3
+stand hatch
+give order
+press KeyE
+frame 50 x2
+expect hands = none
+expect hud.orders.count = 2
+expect hud.orders.served = 1
+expect hud.orders.asked = 3
+expect event order_served
+
+# Two runs with the same seed and input draw the same orders (each case is a fresh world).
+case the same seed and input draw the same open orders, first run
+start walk raft orders
+until phase = service
+frame 50 x2
+expect hud.orders = wheat,wheat,raw_salmon
+
+case the same seed and input draw the same open orders, second run
+start walk raft orders
+until phase = service
+frame 50 x2
+expect hud.orders = wheat,wheat,raw_salmon

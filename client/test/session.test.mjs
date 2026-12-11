@@ -41,7 +41,7 @@ test('start after creation is an error result', () => {
 });
 
 test('bad start flags are rejected with the usage message', () => {
-  assert.throws(() => createSession(['swim']), /start fly\|walk \[raft\] \[debug\] \[stream\]/);
+  assert.throws(() => createSession(['swim']), /start fly\|walk \[raft\] \[orders\] \[debug\] \[stream\]/);
   assert.throws(() => createSession(['walk', 'bogus']), /start fly\|walk/);
 });
 

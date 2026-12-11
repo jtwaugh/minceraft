@@ -7,9 +7,9 @@
 // One statement per line; `#` starts a comment. A file holds one or more cases.
 //
 //   case <name>                 a fresh world: fake canvas/document/window, new sim
-//   start fly|walk [raft] [debug] [stream] [at <x> <z>]  mode, and the raft test scene (default: walk, no terrain);
+//   start fly|walk [raft] [orders] [debug] [stream] [at <x> <z>]  mode, and the raft test scene (default: walk, no terrain);
 //                               the raft scene has three loose seeds on its islet and
-//                               implies debug; `debug` turns the console keys on elsewhere;
+//                               implies debug; `orders` turns orders on (the Play entry's ?play=1); `debug` turns the console keys on elsewhere;
 //                               `stream` is a streamed world (seed 12345) starting over region 0 0,
 //                               meshing one region per frame (`at <x> <z>` starts elsewhere, 72 up); every frame's new and remeshed regions
 //                               are meshed on the CPU as scene.js does (client/regionmesh.js, no upload)
@@ -45,6 +45,9 @@
 //   stand counter               teleport onto the deck cell beside the raft's first counter (wherever the raft
 //                               is now), looking at the counter's top
 //   stand chest                 the same for the raft's first chest, on its +Z side
+//   stand hatch                 the same for the raft's serving hatch (E serves the carried item there)
+//   give <item>                 put one unit of an item in the hands (the console's `give item`);
+//                               `give order` gives the oldest open order's item
 //   place flower dandelion|rose   put that flower on the raft scene's field, in the cell the player
 //                               looks at after `stand field`; `place tall_grass` puts tall grass there,
 //                               `place air` clears it again
@@ -178,7 +181,7 @@ export function parse(src) {
   return cases;
 }
 
-function world({ mode = 'walk', raft = false, debug = raft, stream = false, at = [50.5, 40.5], budget = 1, damage = null }) {
+function world({ mode = 'walk', raft = false, orders = false, debug = raft, stream = false, at = [50.5, 40.5], budget = 1, damage = null }) {
   init();
   const target = (extra) => Object.assign(new EventTarget(), extra);
   const canvas = target({
@@ -202,6 +205,7 @@ function world({ mode = 'walk', raft = false, debug = raft, stream = false, at =
   const scene = raft ? new Scene() : null;
   const walk = raft ? Walk.in_scene(scene) : stream ? Walk.streamed(STREAM_SEED, at[0], 72, at[1]) : new Walk(32, 70.5, 32);
   if (raft) spawnTestItems(walk);
+  if (orders) walk.set_orders_on(true);
   const fly = stream ? new FlyCamera(at[0], 110, at[1]) : new FlyCamera(32, 94, 32);
   const controller = createController({
     input, walk, fly, clock: new SimClock(), document, flying: mode === 'fly', stream: stream ? { budget } : null,
@@ -270,10 +274,10 @@ function flowerCell(w) {
 }
 
 /** The raft-local cell of the raft scene's first chest (z, then x, then y order of the block array). */
-function chestCell(w) {
+function chestCell(w, block = B.chest, name = 'chest') {
   const blocks = w.scene.raft_blocks(), size = w.scene.size;
-  const at = blocks.indexOf(B.chest);
-  if (at < 0) throw new Error('the raft scene has no chest');
+  const at = blocks.indexOf(block);
+  if (at < 0) throw new Error(`the raft scene has no ${name}`);
   const col = Math.floor(at / 128);
   return [w.scene.min + (col % size), at % 128, w.scene.min + Math.floor(col / size)];
 }
@@ -540,11 +544,11 @@ function step(w, { op, args }) {
       return;
     }
     case 'stand': {
-      if (!['field', 'planter', 'helm', 'deck', 'counter', 'chest'].includes(args[0]) || !w.scene) throw new Error('stand field|planter|helm|deck|counter|chest (raft scene only)');
-      if (args[0] === 'counter' || args[0] === 'chest') {
-        const [cx, cy, cz] = args[0] === 'chest' ? chestCell(w) : w.scene.counter;
+      if (!['field', 'planter', 'helm', 'deck', 'counter', 'chest', 'hatch'].includes(args[0]) || !w.scene) throw new Error('stand field|planter|helm|deck|counter|chest|hatch (raft scene only)');
+      if (['counter', 'chest', 'hatch'].includes(args[0])) {
+        const [cx, cy, cz] = args[0] === 'chest' ? chestCell(w) : args[0] === 'hatch' ? chestCell(w, B.serving_hatch, 'serving hatch') : w.scene.counter;
         const at = (x, y, z) => raftPoint(w, x, y, z);
-        const chest = args[0] === 'chest'; // a chest's +Z face is free deck, level with the chest's cell
+        const chest = args[0] !== 'counter'; // a chest's or hatch's +Z face is free deck, level with its cell
         const [sx, sy, sz] = at(cx + 0.5, cy + (chest ? 0 : 1), cz + (chest ? 1.5 : -0.5));
         w.walk.teleport(sx, sy, sz);
         w.controller.frame(0.05);
@@ -630,6 +634,16 @@ function step(w, { op, args }) {
       return;
     }
     case 'held': w.walk.set_held(args[0]); return;
+    case 'give':
+      if (args.length !== 1) throw new Error('give <item>');
+      {
+        const item = args[0] === 'order' ? w.walk.open_order_names()[0] : args[0];
+        if (!item) throw new Error('no open order to give');
+        w.walk.submit_command(`give item ${item}`);
+        w.controller.frame(0.1);
+        if (read(w, 'hands') !== item) throw new Error(`cannot give ${item}`);
+      }
+      return;
     case 'reduced':
       if (!['on', 'off'].includes(args[0])) throw new Error('reduced on|off');
       w.reduced = args[0] === 'on';
@@ -659,7 +673,7 @@ function step(w, { op, args }) {
   }
 }
 
-const START_USAGE = 'start fly|walk [raft] [debug] [stream] [at <x> <z>]';
+const START_USAGE = 'start fly|walk [raft] [orders] [debug] [stream] [at <x> <z>]';
 
 /** The world options for a `start` line's arguments; throws the usage message when they are bad. */
 function parseStart(args) {
@@ -669,10 +683,10 @@ function parseStart(args) {
   const flags = i < 0 ? rest : rest.slice(0, i);
   const at = i < 0 ? null : rest.slice(i + 1).map(Number);
   if (at && (at.length !== 2 || !at.every(Number.isFinite) || !flags.includes('stream'))) throw new Error(START_USAGE);
-  if (!['fly', 'walk'].includes(mode) || flags.some((f) => !['raft', 'debug', 'stream'].includes(f))) {
+  if (!['fly', 'walk'].includes(mode) || flags.some((f) => !['raft', 'orders', 'debug', 'stream'].includes(f))) {
     throw new Error(START_USAGE);
   }
-  const opts = { mode, raft: flags.includes('raft'), stream: flags.includes('stream') };
+  const opts = { mode, raft: flags.includes('raft'), orders: flags.includes('orders'), stream: flags.includes('stream') };
   if (flags.includes('debug')) opts.debug = true;
   if (at) opts.at = at;
   return opts;
