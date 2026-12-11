@@ -30,6 +30,8 @@ use crate::interactions::{
 };
 use crate::item_entities::{ItemEntityConfig, ItemStore};
 use crate::items::{ItemInstance, Items, PlayerState};
+use crate::orders::Orders;
+use crate::orders_config::OrdersConfig;
 use crate::phase::{Phase, PhaseClock};
 use crate::physics::{PhysicsError, PlayerPhysics};
 use crate::pick::{pick_crop, pick_flower};
@@ -168,6 +170,9 @@ const TILL_SEED: u64 = 2;
 const HARVEST_SEED: u64 = 3;
 const SPAWN_SEED: u64 = 4;
 const GROWTH_SEED: u64 = 5;
+const ORDER_SEED: u64 = 6;
+/// The anchorage orders belong to until the sim knows more than the shipped level.
+const ANCHORAGE: &str = "v0";
 
 /// A raft under the scripted swell, and the swell's clock.
 struct Floating {
@@ -211,6 +216,12 @@ pub struct Walker {
     harvest_rng: Rng,
     /// Scatter for the `spawn` command.
     spawn_rng: Rng,
+    /// Draws the orders at each service start; never shared with `spawn_rng`.
+    order_rng: Rng,
+    orders: Orders,
+    orders_config: OrdersConfig,
+    /// Whether service starts draw orders (off keeps existing scenes as they are).
+    orders_on: bool,
     /// Yaw of the last ticked input, so commands can place things ahead.
     look_yaw: f32,
     /// Pitch of the last ticked input.
@@ -304,6 +315,11 @@ impl Walker {
             crops: Crops::default_crops(),
             harvest_rng: Rng::new(HARVEST_SEED),
             spawn_rng: Rng::new(SPAWN_SEED),
+            order_rng: Rng::new(ORDER_SEED),
+            orders: Orders::new(),
+            orders_config: OrdersConfig::default_orders()
+                .map_err(|e| PhysicsError::Invalid(e.to_string()))?,
+            orders_on: false,
             look_yaw: 0.0,
             look_pitch: 0.0,
             events: Vec::new(),
@@ -458,6 +474,9 @@ impl Walker {
             None => h.u64(0),
         }
         h.u64(u64::from(self.cheated));
+        if self.orders_on {
+            h.u64(self.orders.state_hash());
+        }
         let p = &self.player;
         h.f64s(&p.pos);
         h.f64s(&p.vel);
@@ -635,6 +654,36 @@ impl Walker {
             }
         }
         self.restock_lost = r.lost;
+    }
+
+    /// Turn orders on or off; while on, each service start draws them.
+    pub fn set_orders_on(&mut self, on: bool) {
+        self.orders_on = on;
+    }
+
+    /// The open orders and the day's tally.
+    pub fn orders(&self) -> &Orders {
+        &self.orders
+    }
+
+    /// Draw the configured number of orders when tick `tick` is the first of
+    /// a service phase, and report each as opened.
+    fn open_orders(&mut self, tick: u64) {
+        let starts = self.phases.at(tick).0 == Phase::Service
+            && (tick == 0 || self.phases.at(tick - 1).0 != Phase::Service);
+        if !(self.orders_on && starts) {
+            return;
+        }
+        let n = self.orders_config.count;
+        let drawn = self
+            .orders
+            .draw(ANCHORAGE, &self.orders_config, n, &mut self.order_rng);
+        for o in drawn {
+            self.events.push(GameEvent::OrderOpened {
+                order: o.item,
+                anchorage: ANCHORAGE.to_string(),
+            });
+        }
     }
 
     /// Whether a cheat command has run this session.
@@ -942,6 +991,7 @@ impl Walker {
         self.look_yaw = input.yaw;
         self.look_pitch = input.pitch;
         self.restock_chests(self.sim_tick);
+        self.open_orders(self.sim_tick);
         self.sim_tick += 1;
         if self.day_frozen {
             let d = self.day.day_ticks();
@@ -5199,5 +5249,73 @@ mod tests {
         assert_eq!(seen[0], seen[1]);
         assert_eq!(seen[0], seen[2]);
         assert_eq!(reasons(seen[0].1.clone()).len(), 4);
+    }
+    /// Tick through the service start (tick 2400), collecting the orders
+    /// opened and the tick each opened on.
+    fn opened_by_tick(w: &mut Walker, ticks: u64) -> Vec<(u64, String)> {
+        let mut out = Vec::new();
+        for _ in 0..ticks {
+            let t = w.sim_tick;
+            w.tick(&TickInput::default());
+            for e in w.drain_events() {
+                if let GameEvent::OrderOpened { order, anchorage } = e {
+                    assert_eq!(anchorage, "v0");
+                    out.push((t, order));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn orders_open_only_on_the_service_start_tick() {
+        let mut w = settled();
+        w.set_orders_on(true);
+        let left = 4900 - w.sim_tick;
+        let opened = opened_by_tick(&mut w, left);
+        assert_eq!(opened.len(), 3);
+        assert!(opened.iter().all(|(t, _)| *t == 2400));
+        assert_eq!(w.orders().open("v0").len(), 3);
+        assert_eq!(w.orders().asked(), 3);
+    }
+
+    #[test]
+    fn orders_off_changes_nothing() {
+        let (mut off, mut plain) = (settled(), settled());
+        off.set_orders_on(false);
+        assert!(opened_by_tick(&mut off, 2500).is_empty());
+        opened_by_tick(&mut plain, 2500);
+        assert_eq!(off.world_hash(), plain.world_hash());
+        assert_eq!(off.orders().asked(), 0);
+    }
+
+    #[test]
+    fn same_seed_gives_the_same_orders_and_hash_tracks_them() {
+        let run = || {
+            let mut w = settled();
+            w.set_orders_on(true);
+            let o = opened_by_tick(&mut w, 2500);
+            (o, w.world_hash())
+        };
+        assert_eq!(run(), run());
+        let mut early = settled();
+        early.set_orders_on(true);
+        opened_by_tick(&mut early, 2000);
+        let mut late = settled();
+        late.set_orders_on(true);
+        opened_by_tick(&mut late, 2500);
+        assert_ne!(early.world_hash(), late.world_hash());
+    }
+
+    #[test]
+    fn drawing_orders_leaves_the_spawn_stream_alone() {
+        let next = |on: bool| {
+            let mut w = settled();
+            w.set_orders_on(on);
+            opened_by_tick(&mut w, 2500);
+            let r = w.spawn_rng_mut();
+            (r.range(0, 1000), r.range(0, 1000))
+        };
+        assert_eq!(next(true), next(false));
     }
 }
