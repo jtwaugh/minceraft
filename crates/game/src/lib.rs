@@ -37,6 +37,7 @@ pub mod item_entities;
 pub mod items;
 pub mod messages;
 pub mod movement;
+pub mod orders;
 pub mod orders_config;
 pub mod phase;
 pub mod physics;
