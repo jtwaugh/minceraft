@@ -172,7 +172,7 @@ const SPAWN_SEED: u64 = 4;
 const GROWTH_SEED: u64 = 5;
 const ORDER_SEED: u64 = 6;
 /// The anchorage orders belong to until the sim knows more than the shipped level.
-const ANCHORAGE: &str = "v0";
+pub const ANCHORAGE: &str = "v0";
 
 /// A raft under the scripted swell, and the swell's clock.
 struct Floating {

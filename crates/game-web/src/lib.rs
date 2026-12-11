@@ -858,6 +858,26 @@ impl Walk {
         self.0.station_items().into_iter().map(|(_, i)| i).collect()
     }
 
+    /// The names of the open orders at the anchorage, oldest first.
+    pub fn open_order_names(&self) -> Vec<String> {
+        self.0
+            .orders()
+            .open(game::walk::ANCHORAGE)
+            .iter()
+            .map(|o| o.item.clone())
+            .collect()
+    }
+
+    /// Orders closed so far today.
+    pub fn orders_served(&self) -> u32 {
+        self.0.orders().served()
+    }
+
+    /// Orders asked for so far today.
+    pub fn orders_asked(&self) -> u32 {
+        self.0.orders().asked()
+    }
+
     /// The occupied chest slots, three numbers each: the chest's raft-local
     /// cell `x, y, z`. Item names are in [`Walk::chest_item_names`], in the
     /// same order.
@@ -1542,6 +1562,85 @@ mod tests {
         w.tick(&tick);
         assert!(w.chest_open().is_empty());
         assert_eq!(w.chest_open_slots(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn order_accessors_follow_a_draw_and_a_serve() {
+        use game::chests::LevelSupply;
+        let scene = Scene::new();
+        let mut w = Walk::in_scene(&scene).unwrap_or_else(|_| panic!());
+        assert!(w.open_order_names().is_empty());
+        assert_eq!((w.orders_served(), w.orders_asked()), (0, 0));
+        // Gathering restocks at tick 0: stock every orderable item first.
+        let supply = |item: &str| LevelSupply {
+            item: item.into(),
+            count: 1,
+            chest: 0,
+        };
+        w.0.set_supplies(["raw_salmon", "raw_mackerel", "wheat"].map(supply).to_vec());
+        w.set_orders_on(true);
+        for _ in 0..2401 {
+            w.0.tick(&TickInput::default());
+        }
+        let open = w.open_order_names();
+        assert_eq!(open.len(), 3);
+        assert_eq!((w.orders_served(), w.orders_asked()), (0, 3));
+        assert!(w
+            .drain_events()
+            .iter()
+            .any(|e| e.starts_with("order_opened")));
+
+        // Carry an ordered item from the chest to the hatch.
+        let stand = |w: &mut Walk, cell: [i32; 3]| {
+            let dz = if scene.0.cells.contains(&[cell[0], cell[1] - 1, cell[2] - 1]) {
+                -1
+            } else {
+                1
+            };
+            let o = w.0.raft_offset(1.0);
+            w.0.teleport([
+                f64::from(cell[0]) + 0.5 + o[0],
+                f64::from(cell[1]) + o[1],
+                f64::from(cell[2] + dz) + 0.5 + o[2],
+            ]);
+            for _ in 0..20 {
+                w.0.tick(&TickInput::default());
+            }
+        };
+        let chest = w.0.chest_items()[0].0;
+        stand(&mut w, chest);
+        press_interact(&mut w, chest);
+        let mut sampler = InputSampler::new().unwrap_or_else(|_| panic!());
+        let slots = w.chest_open_slots();
+        let slot = slots.iter().position(|i| open.contains(i));
+        sampler.pick_chest_slot(slot.unwrap_or_else(|| panic!()) as u8);
+        w.tick(&sampler.drain());
+        let item = w.hands();
+        assert!(open.contains(&item));
+
+        let hatch_id = terrain::block_id("serving_hatch").unwrap_or_else(|| panic!());
+        let raft = &scene.0.raft;
+        let hatch = *scene
+            .0
+            .cells
+            .iter()
+            .find(|c| {
+                let i = raft.index(
+                    (c[0] - SEA_MIN) as u32,
+                    c[1] as u32,
+                    (c[2] - SEA_MIN) as u32,
+                );
+                raft.blocks[i] == hatch_id
+            })
+            .unwrap_or_else(|| panic!());
+        stand(&mut w, hatch);
+        w.drain_events();
+        press_interact(&mut w, hatch);
+        assert_eq!((w.orders_served(), w.orders_asked()), (1, 3));
+        assert_eq!(w.open_order_names().len(), 2);
+        assert!(w
+            .drain_events()
+            .contains(&format!("order_served order={0} item={0}", item)));
     }
 }
 
