@@ -755,6 +755,11 @@ impl Walk {
             .map_or(-1, |id| id as i32)
     }
 
+    /// Turn orders on or off (off by default).
+    pub fn set_orders_on(&mut self, on: bool) {
+        self.0.set_orders_on(on);
+    }
+
     /// Set what is left of today's fish stock (for tests and tools).
     pub fn set_fish_stock(&mut self, stock: u32) {
         self.0.set_fish_stock(stock);
