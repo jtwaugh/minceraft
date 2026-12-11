@@ -44,6 +44,7 @@ pub mod physics;
 pub mod pick;
 pub mod plant;
 pub mod player;
+pub mod process;
 pub mod raft;
 pub mod raft_travel;
 pub mod recipes;
