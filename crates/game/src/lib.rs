@@ -46,6 +46,7 @@ pub mod plant;
 pub mod player;
 pub mod raft;
 pub mod raft_travel;
+pub mod recipes;
 pub mod replay;
 pub mod rng;
 pub mod sampler;

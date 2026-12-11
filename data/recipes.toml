@@ -1,0 +1,25 @@
+# Processing recipes at surface stations (docs/design/cooking-stations.md
+# section 4.1). This game's own choices; the numbers are placeholders tuned
+# for feel.
+# mode "work": `work` knife presses. mode "timed": `ticks` game ticks.
+
+[[process]]
+station = "butcher_block"
+input = "raw_salmon"
+output = "salmon_slices"
+mode = "work"
+work = 3
+
+[[process]]
+station = "butcher_block"
+input = "cucumber"
+output = "cucumber_slices"
+mode = "work"
+work = 2
+
+[[process]]
+station = "griddle"
+input = "rice_grains"
+output = "cooked_rice"
+mode = "timed"
+ticks = 200
