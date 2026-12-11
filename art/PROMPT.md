@@ -261,7 +261,14 @@ near-black outline), feather (a slanted off-white feather with a gray
 quill running to the bottom left), raw_beef (a round red steak with
 off-white marbling), raw_pork (a flat pink slab with an off-white fat
 band along the top and bottom edges), raw_chicken (a pink drumstick
-with an off-white bone running to the bottom right)
+with an off-white bone running to the bottom right), plate (an empty
+flat disc: an off-white top over a light gray rim, the same plate the
+batch 5 dishes sit on), salmon_slices (two slabs of cut salmon, one
+overlapping the other, in salmon orange with off-white fat lines and a
+red shadow), cooked_rice (a sticky mound of off-white rice on a flat
+base, with light gray grain shadows toward the bottom right),
+cucumber_slices (two round slices, one overlapping the other: a dark
+green skin rim, grass green flesh and a pale off-white and sand centre)
 
 BATCH 15: ANIMALS (models; see MODEL FACE CONVENTIONS; all opaque)
 Each animal is one box at 10 pixels per block, matching its `box` in
