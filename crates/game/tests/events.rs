@@ -11,6 +11,9 @@
 use game::events::{GameEvent, Reason};
 use game::input::TickInput;
 use game::items::ItemInstance;
+use game::orders::Orders;
+use game::orders_config::OrdersConfig;
+use game::rng::Rng;
 use game::scene::raft_scene;
 use game::walk::Walker;
 use terrain::{Block, Region, HEIGHT};
@@ -779,6 +782,60 @@ fn a_full_chest_refuses_a_deposit_and_raises_the_flag_for_a_while() {
     assert!(s.w.chest_refused());
     s.tick(&idle());
     assert!(!s.w.chest_refused());
+}
+
+/// The order events as the service edge and the hatch will emit them: one
+/// `OrderOpened` per drawn order, in draw order, and an `OrderServed` naming
+/// the order and the item handed over. (first-service.md section 2 Events;
+/// the wiring into `Walk` is a later ticket.)
+#[test]
+fn drawing_and_serving_orders_build_their_events() {
+    let config = OrdersConfig::default_orders().unwrap();
+    let mut orders = Orders::new();
+    let drawn = orders.draw("v0", &config, 3, &mut Rng::new(12));
+    let opened: Vec<GameEvent> = drawn
+        .iter()
+        .map(|o| GameEvent::OrderOpened {
+            order: o.item.clone(),
+            anchorage: "v0".into(),
+        })
+        .collect();
+    assert_eq!(opened.len(), 3);
+    assert_eq!(only(&opened, "OrderOpened"), opened);
+    let names: Vec<String> = opened
+        .iter()
+        .map(|e| match e {
+            GameEvent::OrderOpened { order, anchorage } => {
+                assert_eq!(anchorage, "v0");
+                order.clone()
+            }
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(
+        names,
+        orders
+            .open("v0")
+            .iter()
+            .map(|o| o.item.clone())
+            .collect::<Vec<_>>()
+    );
+
+    // Serving the first open order closes it; the event pairs the order
+    // with the item (the same name in Phase A).
+    let first = names[0].clone();
+    assert!(orders.serve("v0", &first));
+    let served = GameEvent::OrderServed {
+        order: first.clone(),
+        item: first.clone(),
+    };
+    assert!(is_kind(&served, "OrderServed"));
+    assert_eq!(orders.open("v0").len(), 2);
+    assert_eq!((orders.served(), orders.asked()), (1, 3));
+    // A wrong item is refused and emits nothing: the state is unchanged.
+    let before = orders.clone();
+    assert!(!orders.serve("v0", "raw_beef"));
+    assert_eq!(orders, before);
 }
 
 #[test]

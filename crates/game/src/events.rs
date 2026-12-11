@@ -74,6 +74,11 @@ pub enum GameEvent {
     /// A gathering start put `items` (one name per item added) into the
     /// chest at raft-local cell `chest`.
     ChestRestocked { chest: [i32; 3], items: Vec<String> },
+    /// An order was drawn and opened. `order` is what was asked for (an
+    /// item name in Phase A); `anchorage` is the level id it belongs to.
+    OrderOpened { order: String, anchorage: String },
+    /// An open order was closed by handing over `item` at the hatch.
+    OrderServed { order: String, item: String },
     /// The hoe tilled the block at `position`. `from` and `to` are block
     /// names before and after.
     BlockTilled {

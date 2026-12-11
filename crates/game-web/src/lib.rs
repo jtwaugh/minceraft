@@ -331,6 +331,12 @@ fn describe_event(e: &GameEvent) -> String {
                 items.join(",")
             )
         }
+        GameEvent::OrderOpened { order, anchorage } => {
+            format!("order_opened order={order} anchorage={anchorage}")
+        }
+        GameEvent::OrderServed { order, item } => {
+            format!("order_served order={order} item={item}")
+        }
         GameEvent::BlockTilled { position, from, to } => {
             format!(
                 "block_tilled position={} from={from} to={to}",
