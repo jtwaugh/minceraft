@@ -89,7 +89,7 @@ function fakeWalk() {
     has_world: () => true, tick() {}, eye: () => [0, 65, 0], feet: () => [0, 63.4, 0], teleport() {},
     dead: () => false, chest_open: () => [], chest_open_slots: () => [], chest_refused: () => false,
     sprinting: () => false, liquid_at: () => false, health: () => 20, max_health: () => 20,
-    phase: () => 'gathering', phase_seconds_left: () => 0, paused: () => false,
+    phase: () => 'gathering', phase_seconds_left: () => 0, paused: () => false, open_order_names: () => [], orders_served: () => 0, orders_asked: () => 0,
     drain_events: () => w.pending.splice(0),
     target_box: () => w.box, preview_rule: () => -1, last_rule: () => -1, rule_action: () => '',
     belt_len: () => 0, selected_slot: () => 0, hands: () => '', held: () => 'empty', swing_phase: () => 0, use_phase: () => 0,

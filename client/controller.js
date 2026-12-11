@@ -147,7 +147,7 @@ export function createController({ input, walk, fly, clock, document, flying = f
       const events = Array.from(walk.drain_events());
       message?.feed(events, ticks);
       outline?.feed(events, ticks, state.aim); // state.aim is still the previous frame's: what the player saw when pressing
-      const hud = hudModel({ belt, health: walk.health(), maxHealth: walk.max_health(), phase: walk.phase(), secondsLeft: walk.phase_seconds_left(), pulse, message: message?.view() });
+      const hud = hudModel({ belt, health: walk.health(), maxHealth: walk.max_health(), phase: walk.phase(), secondsLeft: walk.phase_seconds_left(), pulse, message: message?.view(), orders: { open: Array.from(walk.open_order_names()), served: walk.orders_served(), asked: walk.orders_asked() } });
       particles.spawnMisses(events);
       particles.spawnSplash(events, readBobber(walk)?.pos);
       particles.spawnWake(readFish(walk), dt);
