@@ -106,6 +106,14 @@ button = "interact"
 target = "block:station"
 action = "take"
 
+# Knife work (docs/design/cooking-stations.md 4.2): above the fishing and
+# `any` fallbacks.
+[[rule]]
+held = "tool:knife"
+button = "secondary"
+target = "block:butcher_block"
+action = "work"
+
 # Fishing (docs/design/fish-and-fishing.md 4.2, 4.4): one press, wherever the
 # crosshair is; the walker sets line_out while a bobber exists.
 [[rule]]

@@ -79,6 +79,19 @@ pub enum GameEvent {
     OrderOpened { order: String, anchorage: String },
     /// An open order was closed by handing over `item` at the hatch.
     OrderServed { order: String, item: String },
+    /// A knife press added work to the item on `station` (its block name);
+    /// `progress` is the work done so far.
+    StationWorked {
+        station: String,
+        item: String,
+        progress: u32,
+    },
+    /// The item on `station` became `to`.
+    ItemProcessed {
+        station: String,
+        from: String,
+        to: String,
+    },
     /// The hoe tilled the block at `position`. `from` and `to` are block
     /// names before and after.
     BlockTilled {

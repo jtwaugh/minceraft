@@ -77,6 +77,8 @@ pub enum ActionKind {
     Serve,
     Cast,
     Reel,
+    /// One press of the knife on a butcher block (cooking-stations 4.2).
+    Work,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -232,6 +234,7 @@ fn parse_action(value: &str) -> Option<ActionKind> {
         "serve" => Some(ActionKind::Serve),
         "cast" => Some(ActionKind::Cast),
         "reel" => Some(ActionKind::Reel),
+        "work" => Some(ActionKind::Work),
         _ => None,
     }
 }
@@ -500,7 +503,8 @@ fn run_action(
         | ActionKind::Take
         | ActionKind::Serve
         | ActionKind::Cast
-        | ActionKind::Reel => {}
+        | ActionKind::Reel
+        | ActionKind::Work => {}
         ActionKind::Forage => {
             forage();
         }
@@ -1026,6 +1030,23 @@ mod tests {
             ..TargetFacts::default()
         };
         c
+    }
+
+    #[test]
+    fn knife_works_only_the_butcher_block() {
+        let on = |held, button, block| action(&ctx(held, button, block, Face::Top));
+        let knife = || tool("knife");
+        assert_eq!(
+            on(knife(), Button::Secondary, "butcher_block"),
+            Some(ActionKind::Work)
+        );
+        assert_eq!(
+            on(HeldThing::Empty, Button::Secondary, "butcher_block"),
+            None
+        );
+        assert_eq!(on(tool("sword"), Button::Secondary, "butcher_block"), None);
+        assert_eq!(on(knife(), Button::Secondary, "griddle"), None);
+        assert_eq!(on(knife(), Button::Primary, "butcher_block"), None);
     }
 
     #[test]
