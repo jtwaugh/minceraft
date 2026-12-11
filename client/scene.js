@@ -763,7 +763,7 @@ function render(now) {
       `${flying ? 'fly' : 'walk'} (F to switch)${underwater ? ', under water' : ''}
 cheated: ${walk.cheated() ? 'yes' : 'no'}
 ${formatTime(walk.time_of_day(), walk.day_frozen())}
-${formatWind(wind.vec[0], wind.vec[1], wind.strength, windField.roughness(eye[0], eye[2]), windField.ground_multiplier(eye[0], eye[2]))}
+${formatWind(wind.vec[0], wind.vec[1], wind.strength, windField.roughness(eye[0], eye[2]), windField.ground_multiplier(eye[0], eye[2]), ...windField.terrain_factors(eye[0], eye[1], eye[2], simTicks + alpha))}
 pos ${eye.map((v) => v.toFixed(1)).join(' ')}${flying ? "" : `
 ${formatBelt(controller.state.belt)}
 ${formatAim(aim)}`}`;
