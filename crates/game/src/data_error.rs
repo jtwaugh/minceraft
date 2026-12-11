@@ -25,6 +25,7 @@ pub enum DataFile {
     Stations,
     Chests,
     Orders,
+    Recipes,
 }
 
 impl DataFile {
@@ -48,6 +49,7 @@ impl DataFile {
             DataFile::Stations => "stations.toml",
             DataFile::Chests => "chests.toml",
             DataFile::Orders => "orders.toml",
+            DataFile::Recipes => "recipes.toml",
         }
     }
 }
