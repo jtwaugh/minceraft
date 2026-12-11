@@ -118,6 +118,8 @@ mod tests {
             Reason::ToolsStowed,
             Reason::NothingHere,
             Reason::ChestFull,
+            Reason::NoOrders,
+            Reason::NotOrdered,
         ];
         for r in &all {
             match r {
@@ -125,7 +127,9 @@ mod tests {
                 | Reason::HandsFull
                 | Reason::ToolsStowed
                 | Reason::NothingHere
-                | Reason::ChestFull => {}
+                | Reason::ChestFull
+                | Reason::NoOrders
+                | Reason::NotOrdered => {}
             }
         }
         all

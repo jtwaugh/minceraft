@@ -73,6 +73,8 @@ pub enum ActionKind {
     /// Open a chest's slot view with empty hands (cooking-stations 7.2).
     Open,
     Take,
+    /// Hand the carried item over at the serving hatch (first-service 2).
+    Serve,
     Cast,
     Reel,
 }
@@ -227,6 +229,7 @@ fn parse_action(value: &str) -> Option<ActionKind> {
         "store" => Some(ActionKind::Store),
         "open" => Some(ActionKind::Open),
         "take" => Some(ActionKind::Take),
+        "serve" => Some(ActionKind::Serve),
         "cast" => Some(ActionKind::Cast),
         "reel" => Some(ActionKind::Reel),
         _ => None,
@@ -495,6 +498,7 @@ fn run_action(
         | ActionKind::Store
         | ActionKind::Open
         | ActionKind::Take
+        | ActionKind::Serve
         | ActionKind::Cast
         | ActionKind::Reel => {}
         ActionKind::Forage => {
@@ -791,6 +795,12 @@ mod tests {
             rule(
                 Held::AnyItem,
                 Button::Interact,
+                Target::Block("serving_hatch".into()),
+                ActionKind::Serve,
+            ),
+            rule(
+                Held::AnyItem,
+                Button::Interact,
                 Target::Block("chest".into()),
                 ActionKind::Store,
             ),
@@ -817,7 +827,7 @@ mod tests {
         expected[2].require_air_above = true;
         expected[4].require_air_above = true;
         expected[4].target_face = Some("top".into());
-        expected[12].target_face = Some("top".into());
+        expected[13].target_face = Some("top".into());
         // Later sections append rules after the section 7 ones.
         assert_eq!(
             Interactions::default_rules().rules[..expected.len()],

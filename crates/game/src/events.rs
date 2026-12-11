@@ -133,6 +133,10 @@ pub enum Reason {
     ToolsStowed,
     NothingHere,
     ChestFull,
+    /// Serving with no open order (or orders off).
+    NoOrders,
+    /// Serving an item nobody ordered.
+    NotOrdered,
 }
 
 impl Reason {
@@ -144,6 +148,8 @@ impl Reason {
             Reason::ToolsStowed => "tools_stowed",
             Reason::NothingHere => "nothing_here",
             Reason::ChestFull => "chest_full",
+            Reason::NoOrders => "no_orders",
+            Reason::NotOrdered => "not_ordered",
         }
     }
 }
@@ -160,6 +166,8 @@ mod tests {
             (Reason::ToolsStowed, "tools_stowed"),
             (Reason::NothingHere, "nothing_here"),
             (Reason::ChestFull, "chest_full"),
+            (Reason::NoOrders, "no_orders"),
+            (Reason::NotOrdered, "not_ordered"),
         ];
         for (r, n) in all {
             assert_eq!(r.name(), n);
