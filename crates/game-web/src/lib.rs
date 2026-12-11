@@ -337,6 +337,16 @@ fn describe_event(e: &GameEvent) -> String {
         GameEvent::OrderServed { order, item } => {
             format!("order_served order={order} item={item}")
         }
+        GameEvent::StationWorked {
+            station,
+            item,
+            progress,
+        } => {
+            format!("station_worked station={station} item={item} progress={progress}")
+        }
+        GameEvent::ItemProcessed { station, from, to } => {
+            format!("item_processed station={station} from={from} to={to}")
+        }
         GameEvent::BlockTilled { position, from, to } => {
             format!(
                 "block_tilled position={} from={from} to={to}",
@@ -1153,6 +1163,28 @@ mod tests {
         assert_eq!(
             describe_event(&e),
             "fish_bite player=player species=mackerel"
+        );
+    }
+
+    #[test]
+    fn describes_station_work_events() {
+        let e = GameEvent::StationWorked {
+            station: "butcher_block".into(),
+            item: "raw_beef".into(),
+            progress: 2,
+        };
+        assert_eq!(
+            describe_event(&e),
+            "station_worked station=butcher_block item=raw_beef progress=2"
+        );
+        let e = GameEvent::ItemProcessed {
+            station: "butcher_block".into(),
+            from: "raw_beef".into(),
+            to: "sliced_beef".into(),
+        };
+        assert_eq!(
+            describe_event(&e),
+            "item_processed station=butcher_block from=raw_beef to=sliced_beef"
         );
     }
 
