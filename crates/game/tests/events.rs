@@ -618,12 +618,12 @@ fn at_station(block: Block, carrying: bool) -> (Session, [i32; 3]) {
 
 /// Drop a `raw_beef` at `feet` and pick it up.
 fn carry_beef(s: &mut Session, feet: [f64; 3]) {
-    s.w.spawn_item(
-        ItemInstance {
-            item: "raw_beef".into(),
-        },
-        feet,
-    );
+    carry(s, feet, "raw_beef");
+}
+
+/// Drop the item `name` at `feet` and pick it up.
+fn carry(s: &mut Session, feet: [f64; 3], name: &str) {
+    s.w.spawn_item(ItemInstance { item: name.into() }, feet);
     s.ticks(&idle(), 40);
     let at = s.w.items().iter().next().expect("the item").pos;
     let aim = s.aim([at[0], at[1] + 0.1, at[2]]);
@@ -632,7 +632,7 @@ fn carry_beef(s: &mut Session, feet: [f64; 3]) {
         secondary: true,
         ..aim
     });
-    assert_eq!(s.w.hands(), beef().as_ref());
+    assert_eq!(s.w.hands().map(|i| i.item.as_str()), Some(name));
 }
 
 /// Aim at the top of the raft cell `cell` (`side`: its -z face instead).
@@ -850,4 +850,78 @@ fn interact_at_the_helm_with_nothing_to_place_still_drives() {
     s.ticks(&idle(), 20);
     s.tick(&interact());
     assert!(s.w.driving());
+}
+
+/// A session beside the serving hatch, orders on and drawn, carrying `item`
+/// (or the first open order's item when `None`). Returns the item carried.
+fn at_hatch(item: Option<&str>, orders_on: bool) -> (Session, [i32; 3], String) {
+    let (mut s, cell) = at_station(Block::ServingHatch, false);
+    s.w.set_orders_on(orders_on);
+    while orders_on && s.w.orders().asked() == 0 {
+        s.tick(&idle());
+    }
+    let item = item.map_or_else(|| s.w.orders().open("v0")[0].item.clone(), String::from);
+    let feet = s.w.player().pos;
+    carry(&mut s, feet, &item);
+    s.take();
+    (s, cell, item)
+}
+
+#[test]
+fn serving_a_matching_item_closes_one_order_and_empties_the_hands() {
+    let (mut s, cell, item) = at_hatch(None, true);
+    let press = aim_at_cell(&s, cell, false);
+    s.tick(&TickInput {
+        interact: true,
+        ..press
+    });
+    assert_eq!(s.w.hands(), None);
+    assert_eq!(s.w.orders().open("v0").len(), 2);
+    assert_eq!((s.w.orders().served(), s.w.orders().asked()), (1, 3));
+    assert_eq!(
+        s.take(),
+        vec![GameEvent::OrderServed {
+            order: item.clone(),
+            item
+        }]
+    );
+}
+
+#[test]
+fn serving_an_item_nobody_ordered_changes_nothing_and_refuses() {
+    let (mut s, cell, _) = at_hatch(Some("raw_beef"), true);
+    let before = s.w.orders().clone();
+    let press = aim_at_cell(&s, cell, false);
+    s.tick(&TickInput {
+        interact: true,
+        ..press
+    });
+    assert_eq!(s.w.hands(), beef().as_ref());
+    assert_eq!(s.w.orders(), &before);
+    assert_eq!(
+        s.take(),
+        vec![GameEvent::ActionRefused {
+            action: "serve".into(),
+            reason: Reason::NotOrdered
+        }]
+    );
+}
+
+#[test]
+fn serving_with_orders_off_or_none_open_is_refused() {
+    let (mut s, cell, _) = at_hatch(Some("raw_salmon"), false);
+    let press = aim_at_cell(&s, cell, false);
+    s.tick(&TickInput {
+        interact: true,
+        ..press
+    });
+    assert_eq!(s.w.hands().map(|i| i.item.as_str()), Some("raw_salmon"));
+    assert_eq!(s.w.orders().served(), 0);
+    assert_eq!(
+        s.take(),
+        vec![GameEvent::ActionRefused {
+            action: "serve".into(),
+            reason: Reason::NoOrders
+        }]
+    );
 }

@@ -1701,6 +1701,7 @@ impl Walker {
                     }
                 }
             }
+            ActionKind::Serve => self.serve_at_hatch(),
             ActionKind::Open => self.open_chest = Some(cell),
             ActionKind::Take => {
                 if let Some(item) = self.stations.take(cell) {
@@ -1712,6 +1713,26 @@ impl Walker {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Hand the carried item over: it closes the first open order for it, or
+    /// is kept and refused with a reason.
+    fn serve_at_hatch(&mut self) {
+        let Some(carried) = self.state.hands.as_ref().map(|i| i.item.clone()) else {
+            return;
+        };
+        let any_open = self.orders_on && !self.orders.open(ANCHORAGE).is_empty();
+        if !any_open {
+            self.refuse("serve", Reason::NoOrders);
+        } else if self.orders.serve(ANCHORAGE, &carried) {
+            self.state.hands = None;
+            self.events.push(GameEvent::OrderServed {
+                order: carried.clone(),
+                item: carried,
+            });
+        } else {
+            self.refuse("serve", Reason::NotOrdered);
         }
     }
 
