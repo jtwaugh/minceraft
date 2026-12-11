@@ -223,7 +223,8 @@ function world({ mode = 'walk', raft = false, debug = raft, stream = false, at =
     const [x, y, z] = state.eye;
     const wind = windState.frame(x, y, z, walk.sim_tick(), state.alpha, dt, w.reduced, walk.wind_pin());
     if (w.reduced) wind.dir = [0, 0]; // as scene.js does
-    w.wind = { ...wind, readout: formatWind(wind.vec[0], wind.vec[1], wind.strength, windField.roughness(x, z), windField.ground_multiplier(x, z)) };
+    const terrain = windField.terrain_factors(x, y, z, walk.sim_tick() + state.alpha);
+    w.wind = { ...wind, readout: formatWind(wind.vec[0], wind.vec[1], wind.strength, windField.roughness(x, z), windField.ground_multiplier(x, z), ...terrain) };
     hint.update(input.locked);
     seen.push(...state.events);
     if (most) {
