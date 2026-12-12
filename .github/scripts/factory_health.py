@@ -131,14 +131,20 @@ def blocked_report(name, now):
     return max(stuck, started_report(snap, now))
 
 
+# One label per state `factory_stalled_tickets.state_of` can return.
+STARTED_WORDS = {
+    "running": "Claude is building it", "starting": "just started",
+    "stopped": "WAITING ON YOU: the implementer stopped and asked you",
+    "open-pr": "the tick opens its PR on the next tick", "restart": "the tick starts it again",
+    "asked": "WAITING ON YOU: question open", "ask": "WAITING ON YOU: asks on the next tick"}
+
+
 def started_report(snap, now):
     """Print started tickets that have no PR yet; 1 when the tick should have
     acted on one (open its PR, or start it again) over an hour ago."""
     from factory_ready import MARKER
     from factory_stalled_tickets import state_of
-    words = {"running": "Claude is building it", "starting": "just started",
-             "open-pr": "the tick opens its PR on the next tick", "restart": "the tick starts it again",
-             "asked": "WAITING ON YOU: question open", "ask": "WAITING ON YOU: asks on the next tick"}
+    words = STARTED_WORDS
     lines, stuck = [], 0
     for t in sorted(snap.issues, key=lambda i: i["number"]):
         found = state_of(snap, t, now)
