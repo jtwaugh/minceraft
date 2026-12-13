@@ -237,6 +237,7 @@ fn main() {
                 "SeaFloraShape::Column(SeaFloraColumn {{ height_min: {height_min}, \
                  height_max: {height_max}, surface_gap_min: {surface_gap_min} }})"
             ),
+            None if f.cross => "SeaFloraShape::Cross".into(),
             None => "SeaFloraShape::Cluster".into(),
         };
         let habitats: Vec<String> = f

@@ -40,11 +40,12 @@ struct RawFile {
 
 /// One entry with names resolved: block ids, and habitats as rule indices.
 /// `column` is `[height_min, height_max, surface_gap_min]` for a column
-/// shape, `None` for a cluster.
+/// shape, `None` for a cluster or a cross (`cross` tells those apart).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FloraRule {
     pub name: String,
     pub column: Option<[u32; 3]>,
+    pub cross: bool,
     pub blocks: Vec<u8>,
     pub habitats: Vec<usize>,
     pub bottom: Vec<u8>,
@@ -90,7 +91,7 @@ pub fn parse_sea_flora(
                 check_range(&what, "height", Some(c.height_min), Some(c.height_max))?;
                 (Some([c.height_min, c.height_max, c.surface_gap_min]), 2)
             }
-            ("cluster", None) => (None, 1),
+            ("cluster" | "cross", None) => (None, 1),
             (s, _) => return Err(format!("{what}: shape '{s}' and column table disagree")),
         };
         let blocks = resolve(&what, "block", &r.blocks, block_id)?;
@@ -108,6 +109,7 @@ pub fn parse_sea_flora(
             bottom: resolve(&what, "bottom block", &r.bottom, block_id)?,
             name: r.name,
             column,
+            cross: r.shape == "cross",
             blocks,
             depth_min: r.depth_min,
             depth_max: r.depth_max,
