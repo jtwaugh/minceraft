@@ -19,12 +19,20 @@ pub struct Order {
     pub item: String,
 }
 
+/// A finished day's tally: orders served out of orders asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DayResult {
+    pub served: u32,
+    pub asked: u32,
+}
+
 /// The open orders per anchorage and the day's counts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Orders {
     open: BTreeMap<String, Vec<Order>>,
     served: u32,
     asked: u32,
+    last: Option<DayResult>,
 }
 
 impl Orders {
@@ -43,6 +51,26 @@ impl Orders {
 
     pub fn asked(&self) -> u32 {
         self.asked
+    }
+
+    /// The last finished day's result; None before the first `end_day`.
+    pub fn last_result(&self) -> Option<DayResult> {
+        self.last
+    }
+
+    /// End the day: report its tally, drop every open order (those still
+    /// open were already counted as asked; none carry over), zero the
+    /// counts and remember the result.
+    pub fn end_day(&mut self) -> DayResult {
+        let result = DayResult {
+            served: self.served,
+            asked: self.asked,
+        };
+        self.open.clear();
+        self.served = 0;
+        self.asked = 0;
+        self.last = Some(result);
+        result
     }
 
     /// Draw `n` orders by weight from `config` with `rng`, append them as
@@ -82,12 +110,20 @@ impl Orders {
         true
     }
 
-    /// FNV-1a 64 of the whole state (counts, then each anchorage's open
-    /// list in map order), for folding into the world hash.
+    /// FNV-1a 64 of the whole state (counts, the last day's result, then
+    /// each anchorage's open list in map order), for folding into the world hash.
     pub fn state_hash(&self) -> u64 {
         let mut h = Fnv::new();
         h.u64(u64::from(self.served));
         h.u64(u64::from(self.asked));
+        match self.last {
+            None => h.u64(0),
+            Some(r) => {
+                h.u64(1);
+                h.u64(u64::from(r.served));
+                h.u64(u64::from(r.asked));
+            }
+        }
         for (anchorage, list) in &self.open {
             h.str(anchorage);
             h.u64(list.len() as u64);
@@ -250,5 +286,59 @@ mod tests {
             o.serve(V0, &first.item);
         }
         assert_ne!(hash(&o), empty);
+    }
+
+    #[test]
+    fn end_day_reports_drops_open_orders_and_resets() {
+        let mut o = Orders::new();
+        assert_eq!(o.last_result(), None);
+        o.draw(V0, &config(), 3, &mut Rng::new(4));
+        let item = o.open(V0)[0].item.clone();
+        assert!(o.serve(V0, &item));
+        let r = o.end_day();
+        assert_eq!(
+            r,
+            DayResult {
+                served: 1,
+                asked: 3
+            }
+        );
+        assert!(o.open(V0).is_empty());
+        assert_eq!((o.served(), o.asked()), (0, 0));
+        assert_eq!(o.last_result(), Some(r));
+        // The next day starts clean and replaces the remembered result.
+        assert_eq!(
+            o.end_day(),
+            DayResult {
+                served: 0,
+                asked: 0
+            }
+        );
+        assert_eq!(
+            o.last_result(),
+            Some(DayResult {
+                served: 0,
+                asked: 0
+            })
+        );
+    }
+
+    #[test]
+    fn the_hash_follows_the_remembered_result() {
+        let c = config();
+        let day = |serve: bool| {
+            let mut o = Orders::new();
+            o.draw(V0, &c, 2, &mut Rng::new(6));
+            if serve {
+                let item = o.open(V0)[0].item.clone();
+                o.serve(V0, &item);
+            }
+            o.end_day();
+            o
+        };
+        let (a, b) = (day(false), day(true));
+        assert_ne!(hash(&a), hash(&b));
+        assert_ne!(hash(&a), hash(&Orders::new()));
+        assert_eq!(hash(&a), hash(&day(false)));
     }
 }
