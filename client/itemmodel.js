@@ -67,6 +67,15 @@ export function readStations(walk) {
   return Array.from(walk.station_item_names()).map((name, i) => ({ cell: cells.slice(i * 3, i * 3 + 3), name }));
 }
 
+/** `[{ cell, station, progress, total, done }]` for stations with work or a finished result (Walk.station_progress). */
+export function readStationProgress(walk) {
+  const v = Array.from(walk.station_progress());
+  return Array.from(walk.station_progress_names()).map((station, i) => {
+    const [x, y, z, progress, total, done] = v.slice(i * 6, i * 6 + 6);
+    return { cell: [x, y, z], station, progress, total, done: done === 1 };
+  });
+}
+
 /**
  * Column-major model matrix, in raft-local coordinates (those of raftBoxes), of
  * an item resting on the station at world `cell` `[x, y, z]`, `origin` being the

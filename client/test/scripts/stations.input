@@ -21,6 +21,8 @@ frame 50 x2
 expect hands = none
 expect station.count = 1
 expect station.item counter = raw_beef
+expect station.progress counter = 0
+expect station.done counter = false
 expect event item_put_down item=raw_beef target=counter
 stand helm
 # level the gaze again after looking down at the counter

@@ -39,7 +39,7 @@ use crate::plant::{crop_for_item, plant};
 use crate::player::Player;
 use crate::process::Processing;
 use crate::raft::{Drive, Raft, RaftWorld, Swell};
-use crate::recipes::Recipes;
+use crate::recipes::{Mode, Recipes};
 use crate::replay::Fnv;
 use crate::rng::Rng;
 use crate::scene::RaftScene;
@@ -188,6 +188,17 @@ struct Floating {
     prev_heading: f64,
     /// Block ids of the raft's rest-pose cells, so stations can be named.
     blocks: HashMap<[i32; 3], u8>,
+}
+
+/// A station's progress for the client: `progress` of `total` (knife presses
+/// or sim ticks), and whether the item on it is a finished result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StationProgress {
+    pub cell: [i32; 3],
+    pub station: String,
+    pub progress: u32,
+    pub total: u32,
+    pub done: bool,
 }
 
 /// The player plus the eye positions of the last two ticks.
@@ -567,6 +578,49 @@ impl Walker {
             .iter()
             .map(|(c, i)| (c, i.item.clone()))
             .collect()
+    }
+
+    /// The block name at raft-local `cell`, from the raft's own blocks when
+    /// it floats.
+    fn station_block(&self, cell: [i32; 3]) -> &'static str {
+        let block = match self.floating.as_ref().and_then(|f| f.blocks.get(&cell)) {
+            Some(&id) => Block::from_u8(id),
+            None => self.world.block_at(cell[0], cell[1], cell[2]),
+        };
+        block.info().name
+    }
+
+    /// Progress of the stations with work or cooking underway, or a finished
+    /// result on them, in the order of [`Walker::station_items`]
+    /// (cooking-stations.md section 4.4).
+    pub fn station_progress(&self) -> Vec<StationProgress> {
+        let recipes = Recipes::shipped();
+        let mut out = Vec::new();
+        for (cell, item) in self.stations.iter() {
+            let station = self.station_block(cell);
+            let (progress, total, done) =
+                match self
+                    .processing
+                    .progress(&self.stations, cell, station, recipes)
+                {
+                    Some((p, t)) => (p, t, false),
+                    None => match recipes.produced(station, &item.item) {
+                        Some(r) => {
+                            let (Mode::Work(t) | Mode::Timed(t)) = r.mode;
+                            (t, t, true)
+                        }
+                        None => continue,
+                    },
+                };
+            out.push(StationProgress {
+                cell,
+                station: station.to_string(),
+                progress,
+                total,
+                done,
+            });
+        }
+        out
     }
 
     /// The items in raft chests as `(raft-local cell, item name)`, one per
@@ -1690,11 +1744,7 @@ impl Walker {
     fn advance_griddles(&mut self) {
         let cells: Vec<[i32; 3]> = self.stations.iter().map(|(c, _)| c).collect();
         for cell in cells {
-            let block = match self.floating.as_ref().and_then(|f| f.blocks.get(&cell)) {
-                Some(&id) => Block::from_u8(id),
-                None => self.world.block_at(cell[0], cell[1], cell[2]),
-            };
-            if block.info().name != "griddle" {
+            if self.station_block(cell) != "griddle" {
                 continue;
             }
             let from = self.stations.get(cell).map(|i| i.item.clone());
@@ -5501,6 +5551,43 @@ mod tests {
         w.stations
             .put_down(cell, ItemInstance { item: item.into() })
             .unwrap();
+    }
+
+    #[test]
+    fn station_progress_reports_work_and_the_finished_result() {
+        let (mut w, cell) = griddle_walker(Block::ButcherBlock);
+        assert!(w.station_progress().is_empty());
+        put_item(&mut w, cell, "raw_salmon");
+        assert!(w.station_progress().is_empty());
+        let p = |progress, done| StationProgress {
+            cell,
+            station: "butcher_block".into(),
+            progress,
+            total: 3,
+            done,
+        };
+        for n in 1..3 {
+            w.processing
+                .press(&mut w.stations, cell, "butcher_block", Recipes::shipped());
+            assert_eq!(w.station_progress(), vec![p(n, false)]);
+        }
+        w.processing
+            .press(&mut w.stations, cell, "butcher_block", Recipes::shipped());
+        assert_eq!(w.station_progress(), vec![p(3, true)]);
+    }
+
+    #[test]
+    fn timed_progress_counts_ticks() {
+        let (mut w, cell) = griddle_walker(Block::Griddle);
+        put_item(&mut w, cell, "rice_grains");
+        for _ in 0..5 {
+            w.tick(&TickInput::default());
+        }
+        let got = w.station_progress();
+        assert_eq!(
+            (got[0].progress, got[0].total, got[0].done),
+            (5, 200, false)
+        );
     }
 
     #[test]
