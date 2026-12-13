@@ -891,6 +891,21 @@ impl Walk {
         self.0.orders().asked()
     }
 
+    /// Orders served in the day result on show, 0 when none shows.
+    pub fn day_result_served(&self) -> u32 {
+        self.0.day_result().map_or(0, |(r, _)| r.served)
+    }
+
+    /// Orders asked in the day result on show, 0 when none shows.
+    pub fn day_result_asked(&self) -> u32 {
+        self.0.day_result().map_or(0, |(r, _)| r.asked)
+    }
+
+    /// Whole seconds the day result still shows; 0 when none shows.
+    pub fn day_result_seconds_left(&self) -> u32 {
+        self.0.day_result().map_or(0, |(_, s)| s)
+    }
+
     /// The occupied chest slots, three numbers each: the chest's raft-local
     /// cell `x, y, z`. Item names are in [`Walk::chest_item_names`], in the
     /// same order.
@@ -1597,6 +1612,44 @@ mod tests {
         w.tick(&tick);
         assert!(w.chest_open().is_empty());
         assert_eq!(w.chest_open_slots(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn day_result_shows_for_result_seconds_of_the_next_gathering() {
+        let scene = Scene::new();
+        let mut w = Walk::in_scene(&scene).unwrap_or_else(|_| panic!());
+        let shown = |w: &Walk| {
+            (
+                w.day_result_served(),
+                w.day_result_asked(),
+                w.day_result_seconds_left(),
+            )
+        };
+        w.set_orders_on(true);
+        for _ in 0..4800 {
+            w.0.tick(&TickInput::default());
+            assert_eq!(shown(&w), (0, 0, 0));
+        }
+        w.0.tick(&TickInput::default());
+        assert_eq!(shown(&w), (0, 3, 8));
+        for _ in 0..158 {
+            w.0.tick(&TickInput::default());
+        }
+        assert_eq!(shown(&w), (0, 3, 1));
+        w.0.tick(&TickInput::default());
+        assert_eq!(shown(&w), (0, 0, 0));
+        w.set_orders_on(false);
+        assert_eq!(shown(&w), (0, 0, 0));
+    }
+
+    #[test]
+    fn day_result_is_empty_with_orders_off() {
+        let scene = Scene::new();
+        let mut w = Walk::in_scene(&scene).unwrap_or_else(|_| panic!());
+        for _ in 0..4900 {
+            w.0.tick(&TickInput::default());
+        }
+        assert_eq!(w.day_result_seconds_left(), 0);
     }
 
     #[test]

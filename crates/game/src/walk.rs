@@ -9,6 +9,7 @@ use crate::chests::{
     refused_ticks_from_data, restock, shipped_supplies, slot_count_from_data, Chests, LevelSupply,
     Stocked, Supply,
 };
+use crate::clock::TICKS_PER_SECOND;
 use crate::collision::{block_selection_boxes_in, Aabb, CollisionWorld, RegionWorld};
 use crate::commands::{run_line, GameState, Registry};
 use crate::crops::Crops;
@@ -30,6 +31,7 @@ use crate::interactions::{
 };
 use crate::item_entities::{ItemEntityConfig, ItemStore};
 use crate::items::{ItemInstance, Items, PlayerState};
+use crate::orders::DayResult;
 use crate::orders::Orders;
 use crate::orders_config::OrdersConfig;
 use crate::phase::{Phase, PhaseClock};
@@ -675,6 +677,21 @@ impl Walker {
     /// The open orders and the day's tally.
     pub fn orders(&self) -> &Orders {
         &self.orders
+    }
+
+    /// The last day's result and the whole seconds it still shows: while
+    /// orders are on and fewer than `result_seconds` seconds of the gathering
+    /// phase have passed. None before the first day ends.
+    pub fn day_result(&self) -> Option<(DayResult, u32)> {
+        let result = self.orders.last_result().filter(|_| self.orders_on)?;
+        if self.phases.at(self.sim_tick).0 != Phase::Gathering {
+            return None;
+        }
+        let shown = u64::from(self.orders_config.result_seconds) * u64::from(TICKS_PER_SECOND);
+        let left = shown
+            .checked_sub(self.phases.elapsed(self.sim_tick))
+            .filter(|l| *l > 0)?;
+        Some((result, left.div_ceil(u64::from(TICKS_PER_SECOND)) as u32))
     }
 
     /// Draw the configured number of orders when tick `tick` is the first of
