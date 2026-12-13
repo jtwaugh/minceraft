@@ -88,6 +88,7 @@
 // planter.ground and planter.crop (the same for the first planter),
 // chest.open (the open chest's raft-local cell `x,y,z`, or none), chest.slot.<n> (the item in slot n of the open chest, counting from 1, or none), chest.refused (true|false: a full chest refused a deposit within the last few ticks),
 // station.count (items on raft stations), station.item counter (the item on the raft's first counter, or none),
+// station.progress|total <station> (knife presses or ticks done, and needed, on the first station of that block name holding work or a finished result; 0 when none), station.done <station> (true|false: its item is a finished result),
 // driving (true|false: the player is steering the raft), raft.heading (radians), raft.x|z (raft offset from rest), raft.moved (the raft's distance since mark),
 // sprinting (true|false: the player is sprinting), fov (vertical field of view in degrees, eased while sprinting), health (half-hearts, as the HUD shows it), hearts.full|half|empty, hud.selected, hud.hands, hud.ready (the selected tool when the hands are empty, or none), hud.stowed (true|false: the hands are full, so the tools are stowed), hud.pulse (the hands-frame pulse, 0..1: 1 on the frame a belt key moves the selection while carrying, falling to 0 over 0.4 s; 0 when idle), hud.message (the message line's text, empty when none shows: `expect hud.message =`), hud.orders (the open order names, comma-joined oldest first, or none), hud.orders.count, hud.orders.served|asked (today's counts), phase (gathering|service), phase.left (whole seconds),
 // layout.scale, layout.problems (count), layout.belt.w (CSS px), layout.belt.fraction (belt width / viewport width): the last `layout` statement's result (an error before any),
@@ -121,6 +122,7 @@ import { layoutChecks } from '../hudcheck.js';
 import { createWindState } from '../windstate.js';
 import { formatWind } from '../windreadout.js';
 import { SWAY_SPEED } from '../sway.js';
+import { readStationProgress } from '../itemmodel.js';
 import { spawnTestItems, readAnimals, readFish, readBobber, faceAnimal, spawnTestAnimals } from '../overlay.js';
 
 let ready = false;
@@ -383,6 +385,13 @@ function read(w, path) {
     const c = Array.from(w.scene.counter), cells = Array.from(w.walk.station_cells());
     const k = cells.findIndex((_, n) => n % 3 === 0 && c.every((v, d) => cells[n + d] === v));
     return k < 0 ? 'none' : w.walk.station_item_names()[k / 3];
+  }
+  if (/^station\.(progress|total|done)/.test(path)) {
+    const [kind, name] = path.split(/\s+/);
+    if (!name) throw new Error('station.progress|total|done <station>');
+    const p = readStationProgress(w.walk).find((e) => e.station === name);
+    if (kind === 'station.done') return p?.done ?? false;
+    return p ? p[kind.slice(8)] : 0;
   }
   if (path === 'fish') return readFish(w.walk).length;
   if (path.startsWith('fish.near')) {

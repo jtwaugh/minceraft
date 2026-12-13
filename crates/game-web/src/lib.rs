@@ -871,6 +871,37 @@ impl Walk {
         self.0.station_items().into_iter().map(|(_, i)| i).collect()
     }
 
+    /// The stations with progress or a finished result, six numbers each:
+    /// the raft-local cell `x, y, z`, progress, total, and 1 when done. In
+    /// the order of [`Walk::station_cells`]; station names are in
+    /// [`Walk::station_progress_names`].
+    pub fn station_progress(&self) -> Vec<i32> {
+        self.0
+            .station_progress()
+            .into_iter()
+            .flat_map(|p| {
+                let [x, y, z] = p.cell;
+                [
+                    x,
+                    y,
+                    z,
+                    p.progress as i32,
+                    p.total as i32,
+                    i32::from(p.done),
+                ]
+            })
+            .collect()
+    }
+
+    /// The block name of each station in [`Walk::station_progress`].
+    pub fn station_progress_names(&self) -> Vec<String> {
+        self.0
+            .station_progress()
+            .into_iter()
+            .map(|p| p.station)
+            .collect()
+    }
+
     /// The names of the open orders at the anchorage, oldest first.
     pub fn open_order_names(&self) -> Vec<String> {
         self.0

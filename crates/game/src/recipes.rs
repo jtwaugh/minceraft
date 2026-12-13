@@ -155,6 +155,13 @@ impl Recipes {
             .iter()
             .find(|p| p.station == station && p.input == input)
     }
+
+    /// The recipe on `station` whose output is `output`, if there is one.
+    pub fn produced(&self, station: &str, output: &str) -> Option<&Process> {
+        self.processes
+            .iter()
+            .find(|p| p.station == station && p.output == output)
+    }
 }
 
 #[cfg(test)]
