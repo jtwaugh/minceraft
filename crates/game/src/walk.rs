@@ -37,7 +37,9 @@ use crate::physics::{PhysicsError, PlayerPhysics};
 use crate::pick::{pick_crop, pick_flower};
 use crate::plant::{crop_for_item, plant};
 use crate::player::Player;
+use crate::process::Processing;
 use crate::raft::{Drive, Raft, RaftWorld, Swell};
+use crate::recipes::Recipes;
 use crate::replay::Fnv;
 use crate::rng::Rng;
 use crate::scene::RaftScene;
@@ -257,6 +259,8 @@ pub struct Walker {
     aliases: Aliases,
     /// Items sitting on raft stations, keyed by raft-local cell.
     stations: Stations,
+    /// Knife work done on the items on stations.
+    processing: Processing,
     /// Items in raft chests, keyed by raft-local cell.
     chests: Chests,
     /// The tick before which a full chest's refusal still shows.
@@ -348,6 +352,7 @@ impl Walker {
                 aliases: Vec::new(),
             },
             stations: Stations::new(),
+            processing: Processing::new(),
             chests: Chests::new(slot_count_from_data().expect("shipped chests.toml")),
             chest_refused_until: 0,
             open_chest: None,
@@ -534,6 +539,12 @@ impl Walker {
                 h.u64(i64::from(c) as u64);
             }
             h.str(&item.item);
+        }
+        for (cell, done) in self.processing.iter() {
+            for c in cell {
+                h.u64(i64::from(c) as u64);
+            }
+            h.u64(u64::from(done));
         }
         for (cell, slots) in self.chests.iter() {
             for c in cell {
@@ -1644,11 +1655,46 @@ impl Walker {
         if let (true, Target::Block { pos, .. }) = (input.interact && on_raft, ctx.target) {
             self.station_press(pos, &ctx);
         }
+        if let (true, Target::Block { pos, .. }) = (ran.contains(&ActionKind::Work), ctx.target) {
+            self.knife_work(pos, ctx.facts.block.as_deref());
+        }
         self.facts = ctx.facts;
         if input.secondary {
             self.pick_up();
         } else if input.drop {
             self.drop_carried(input);
+        }
+    }
+
+    /// A knife press on the raft block `station` at world cell `pos`: one
+    /// work unit on the item there, if it has a work recipe.
+    fn knife_work(&mut self, pos: [i32; 3], station: Option<&str>) {
+        let (Some(station), Some(cell)) = (
+            station,
+            self.floating.as_ref().and_then(|f| f.raft.cell_at(pos)),
+        ) else {
+            return;
+        };
+        let from = self.stations.get(cell).map(|i| i.item.clone());
+        let Some(step) =
+            self.processing
+                .press(&mut self.stations, cell, station, Recipes::shipped())
+        else {
+            return;
+        };
+        let item = from.expect("a recipe matched");
+        self.events.push(GameEvent::StationWorked {
+            station: station.to_string(),
+            item: item.clone(),
+            progress: step.done,
+        });
+        if step.complete {
+            let to = self.stations.get(cell).expect("replaced").item.clone();
+            self.events.push(GameEvent::ItemProcessed {
+                station: station.to_string(),
+                from: item,
+                to,
+            });
         }
     }
 
