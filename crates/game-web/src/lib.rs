@@ -337,6 +337,9 @@ fn describe_event(e: &GameEvent) -> String {
         GameEvent::OrderServed { order, item } => {
             format!("order_served order={order} item={item}")
         }
+        GameEvent::DayEnded { served, asked } => {
+            format!("day_ended served={served} asked={asked}")
+        }
         GameEvent::StationWorked {
             station,
             item,

@@ -79,6 +79,9 @@ pub enum GameEvent {
     OrderOpened { order: String, anchorage: String },
     /// An open order was closed by handing over `item` at the hatch.
     OrderServed { order: String, item: String },
+    /// A service ended and the day was tallied: `served` of `asked` orders.
+    /// Emitted once, on the first tick of the next gathering, with orders on.
+    DayEnded { served: u32, asked: u32 },
     /// A knife press added work to the item on `station` (its block name);
     /// `progress` is the work done so far.
     StationWorked {
