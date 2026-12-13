@@ -697,6 +697,23 @@ impl Walker {
         }
     }
 
+    /// End the day when tick `tick` is the first of a gathering phase after
+    /// a service: drop the open orders and report the tally. The next
+    /// service start draws afresh.
+    fn end_day(&mut self, tick: u64) {
+        let ends = self.phases.at(tick).0 == Phase::Gathering
+            && tick > 0
+            && self.phases.at(tick - 1).0 == Phase::Service;
+        if !(self.orders_on && ends) {
+            return;
+        }
+        let r = self.orders.end_day();
+        self.events.push(GameEvent::DayEnded {
+            served: r.served,
+            asked: r.asked,
+        });
+    }
+
     /// Whether a cheat command has run this session.
     pub fn cheated(&self) -> bool {
         self.cheated
@@ -1003,6 +1020,7 @@ impl Walker {
         self.look_pitch = input.pitch;
         self.restock_chests(self.sim_tick);
         self.open_orders(self.sim_tick);
+        self.end_day(self.sim_tick);
         self.advance_griddles();
         self.sim_tick += 1;
         if self.day_frozen {
@@ -5370,12 +5388,66 @@ mod tests {
     fn orders_open_only_on_the_service_start_tick() {
         let mut w = settled();
         w.set_orders_on(true);
-        let left = 4900 - w.sim_tick;
+        let left = 4700 - w.sim_tick;
         let opened = opened_by_tick(&mut w, left);
         assert_eq!(opened.len(), 3);
         assert!(opened.iter().all(|(t, _)| *t == 2400));
         assert_eq!(w.orders().open("v0").len(), 3);
         assert_eq!(w.orders().asked(), 3);
+    }
+
+    #[test]
+    fn the_day_ends_once_at_the_gathering_edge_and_the_next_draws_afresh() {
+        let run = || {
+            let mut w = settled();
+            w.set_orders_on(true);
+            let mut ended = Vec::new();
+            for _ in w.sim_tick..4800 {
+                w.tick(&TickInput::default());
+                assert!(w
+                    .drain_events()
+                    .iter()
+                    .all(|e| !matches!(e, GameEvent::DayEnded { .. })));
+            }
+            assert_eq!(w.orders().open("v0").len(), 3);
+            w.tick(&TickInput::default());
+            ended.extend(w.drain_events());
+            assert!(w.orders().open("v0").is_empty());
+            assert_eq!((w.orders().served(), w.orders().asked()), (0, 0));
+            ended.extend(opened_by_tick(&mut w, 2600).iter().map(|(t, o)| {
+                GameEvent::OrderOpened {
+                    order: o.clone(),
+                    anchorage: t.to_string(),
+                }
+            }));
+            assert_eq!(w.orders().asked(), 3);
+            ended
+        };
+        let ev = run();
+        assert_eq!(
+            ev[0],
+            GameEvent::DayEnded {
+                served: 0,
+                asked: 3
+            }
+        );
+        assert_eq!(
+            ev.iter()
+                .filter(|e| matches!(e, GameEvent::DayEnded { .. }))
+                .count(),
+            1
+        );
+        assert_eq!(ev.len(), 4);
+        assert_eq!(ev, run());
+    }
+
+    #[test]
+    fn orders_off_emits_no_day_end() {
+        let mut w = settled();
+        for _ in w.sim_tick..4900 {
+            w.tick(&TickInput::default());
+            assert!(w.drain_events().is_empty());
+        }
     }
 
     #[test]
