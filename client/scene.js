@@ -34,7 +34,8 @@ import { animalBoxes, animalPose, CLEAR_EDGES } from './models.js';
 import { bobberBoxes, lineBoxes, bobberDraw } from './bobbermodel.js';
 import { fishPart, fishDraw, createTailTracker } from './fishmodels.js';
 import { raftBoxes, raftMatrix } from './raftmodel.js';
-import { itemBoxes, itemDraws, itemPose, readStations, stationDraws } from './itemmodel.js';
+import { itemBoxes, itemDraws, itemPose, readStationProgress, readStations, stationDraws } from './itemmodel.js';
+import { barBoxes, stationBars } from './stationprogress.js';
 import { heldBoxes, heldDraw } from './helditem.js';
 import { SCENE_TEXTURES } from './scenetextures.js';
 import { loadTiles, frontLayers, NAMES as LAYER_NAMES, ANIM_FIRST, ANIM_END } from './tiles.js';
@@ -305,6 +306,7 @@ function drawFish(mvp, fish, timeSeconds, daylight) {
 
 // The bobber cube and its line, drawn with the fish (nothing while no line is out).
 let bobberModels = null;
+let barModel = null; // the unit box behind every station progress bar and done tick
 function drawBobber(mvp, bobber, tip, daylight) {
   const d = bobberDraw(bobber, tip);
   if (!d) return;
@@ -722,6 +724,9 @@ function render(now) {
     models.drawModel(mvp, raft, raftModel, undefined, daylightFactor(day));
     for (const { key, model } of stationDraws(readStations(walk), raft, scene.min)) {
       models.drawModel(mvp, model, itemModels[key] ??= models.addModel(itemBoxes(key)), undefined, daylightFactor(day));
+    }
+    for (const { model, tint } of stationBars(readStationProgress(walk), raft, scene.min)) {
+      models.drawModel(mvp, model, barModel ??= models.addModel(barBoxes()), tint, daylightFactor(day));
     }
   }
   drawFish(mvp, readFish(walk), now / 1000, daylightFactor(day));
