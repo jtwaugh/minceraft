@@ -2,8 +2,10 @@
 //! travel, and are part of the world hash: docs/design/cooking-stations.md
 //! Phase B and the determinism invariant in CLAUDE.md.
 
+use game::events::GameEvent;
 use game::input::TickInput;
 use game::items::ItemInstance;
+use game::recipes::{Mode, Recipes};
 use game::scene::{raft_scene, RaftScene};
 use game::walk::Walker;
 use terrain::Block;
@@ -100,6 +102,23 @@ fn stand_beside(w: &mut Walker, scene: &RaftScene, cell: [i32; 3], carrying: boo
         });
         assert_eq!(w.hands(), Some(&beef()));
     }
+}
+
+/// The rest cell of the first butcher block on the raft.
+fn block_cell(scene: &RaftScene) -> [i32; 3] {
+    scene
+        .cells
+        .iter()
+        .copied()
+        .find(|&[x, y, z]| {
+            let i = scene.raft.index(
+                (x - scene.raft.x0) as u32,
+                y as u32,
+                (z - scene.raft.z0) as u32,
+            );
+            scene.raft.blocks[i] == Block::ButcherBlock as u8
+        })
+        .expect("a butcher block on the raft")
 }
 
 /// The rest cell of the first chest on the raft.
@@ -229,4 +248,70 @@ fn the_world_hash_covers_chest_contents() {
     let (b, ..) = stored();
     assert_eq!(a.chest_items(), b.chest_items());
     assert_eq!(a.world_hash(), b.world_hash());
+}
+
+/// Secondary aimed at the top of the raft cell `cell`, with the knife out.
+fn knife(w: &mut Walker, cell: [i32; 3]) {
+    let o = w.raft_offset(1.0);
+    let at = [0, 1, 2].map(|i| f64::from(cell[i]) + o[i] + [0.5, 0.99, 0.5][i]);
+    let a = aim(w, at);
+    w.tick(&a);
+    w.tick(&TickInput {
+        secondary: true,
+        ..a
+    });
+}
+
+fn salmon_on_block() -> (Walker, RaftScene, [i32; 3], u32) {
+    let scene = raft_scene();
+    let cell = block_cell(&scene);
+    let mut w = Walker::in_raft_scene(scene.clone()).unwrap();
+    w.set_supplies(Vec::new());
+    let work = match Recipes::shipped()
+        .lookup("butcher_block", "raw_salmon")
+        .unwrap()
+        .mode
+    {
+        Mode::Work(n) => n,
+        Mode::Timed(_) => panic!("work recipe"),
+    };
+    w.player_state_mut().stow_tool("knife".into());
+    w.player_state_mut().select(4);
+    stand_beside(&mut w, &scene, cell, false);
+    w.player_state_mut().hands = Some(ItemInstance {
+        item: "raw_salmon".into(),
+    });
+    press(&mut w, cell);
+    assert_eq!(w.hands(), None);
+    (w, scene, cell, work)
+}
+
+#[test]
+fn knife_presses_slice_salmon_and_progress_survives_walking_away() {
+    let (mut w, scene, cell, work) = salmon_on_block();
+    let fresh = salmon_on_block().0;
+    let mut events = Vec::new();
+    for n in 1..=work {
+        knife(&mut w, cell);
+        events.extend(w.drain_events());
+        if n < work {
+            assert_eq!(w.station_items()[0].1, "raw_salmon");
+            assert_ne!(w.world_hash(), fresh.world_hash());
+            w.teleport(scene.spawn);
+            for _ in 0..200 {
+                w.tick(&idle());
+            }
+            stand_beside(&mut w, &scene, cell, false);
+        }
+    }
+    assert_eq!(w.station_items(), vec![(cell, "salmon_slices".to_string())]);
+    let worked = events
+        .iter()
+        .filter(|e| matches!(e, GameEvent::StationWorked { .. }))
+        .count();
+    let processed = events
+        .iter()
+        .filter(|e| matches!(e, GameEvent::ItemProcessed { .. }))
+        .count();
+    assert_eq!((worked, processed), (work as usize, 1));
 }
