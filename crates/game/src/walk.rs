@@ -1021,6 +1021,7 @@ impl Walker {
         self.restock_chests(self.sim_tick);
         self.open_orders(self.sim_tick);
         self.end_day(self.sim_tick);
+        self.advance_griddles();
         self.sim_tick += 1;
         if self.day_frozen {
             let d = self.day.day_ticks();
@@ -1681,6 +1682,33 @@ impl Walker {
             self.pick_up();
         } else if input.drop {
             self.drop_carried(input);
+        }
+    }
+
+    /// One sim tick of timed progress on every griddle holding an item with
+    /// a timed recipe (cooking-stations.md section 4.3).
+    fn advance_griddles(&mut self) {
+        let cells: Vec<[i32; 3]> = self.stations.iter().map(|(c, _)| c).collect();
+        for cell in cells {
+            let block = self.world.block_at(cell[0], cell[1], cell[2]);
+            if block.info().name != "griddle" {
+                continue;
+            }
+            let from = self.stations.get(cell).map(|i| i.item.clone());
+            let Some(step) =
+                self.processing
+                    .advance(&mut self.stations, cell, "griddle", Recipes::shipped())
+            else {
+                continue;
+            };
+            if step.complete {
+                let to = self.stations.get(cell).expect("replaced").item.clone();
+                self.events.push(GameEvent::ItemProcessed {
+                    station: "griddle".to_string(),
+                    from: from.expect("a recipe matched"),
+                    to,
+                });
+            }
         }
     }
 
@@ -5457,5 +5485,79 @@ mod tests {
             (r.range(0, 1000), r.range(0, 1000))
         };
         assert_eq!(next(true), next(false));
+    }
+
+    fn griddle_walker(block: Block) -> (Walker, [i32; 3]) {
+        let mut w = Walker::in_raft_scene(crate::scene::raft_scene()).unwrap();
+        let cell = [0, 0, 0];
+        w.set_block(0, 0, 0, block);
+        (w, cell)
+    }
+
+    fn put_item(w: &mut Walker, cell: [i32; 3], item: &str) {
+        w.stations
+            .put_down(cell, ItemInstance { item: item.into() })
+            .unwrap();
+    }
+
+    #[test]
+    fn rice_cooks_on_exactly_the_data_th_tick_and_stays() {
+        let crate::recipes::Mode::Timed(ticks) = Recipes::shipped()
+            .lookup("griddle", "rice_grains")
+            .unwrap()
+            .mode
+        else {
+            panic!("timed recipe");
+        };
+        let (mut w, cell) = griddle_walker(Block::Griddle);
+        put_item(&mut w, cell, "rice_grains");
+        for n in 1..=ticks + 20 {
+            w.tick(&TickInput::default());
+            let events = w.drain_events();
+            let item = &w.stations.get(cell).unwrap().item;
+            let processed = events
+                .iter()
+                .filter(|e| matches!(e, GameEvent::ItemProcessed { .. }))
+                .count();
+            if n < ticks {
+                assert_eq!((item.as_str(), processed), ("rice_grains", 0), "tick {n}");
+            } else {
+                assert_eq!(item, "cooked_rice", "tick {n}");
+                assert_eq!(processed, usize::from(n == ticks), "tick {n}");
+            }
+        }
+    }
+
+    #[test]
+    fn untimed_items_and_other_stations_never_advance() {
+        let (mut w, cell) = griddle_walker(Block::Griddle);
+        put_item(&mut w, cell, "raw_salmon");
+        let (mut c, cc) = griddle_walker(Block::Counter);
+        put_item(&mut c, cc, "rice_grains");
+        let (mut b, bc) = griddle_walker(Block::ButcherBlock);
+        put_item(&mut b, bc, "rice_grains");
+        for _ in 0..2000 {
+            for x in [&mut w, &mut c, &mut b] {
+                x.tick(&TickInput::default());
+            }
+        }
+        assert_eq!(w.stations.get(cell).unwrap().item, "raw_salmon");
+        assert_eq!(c.stations.get(cc).unwrap().item, "rice_grains");
+        assert_eq!(b.stations.get(bc).unwrap().item, "rice_grains");
+        assert_eq!(c.processing.iter().count() + b.processing.iter().count(), 0);
+    }
+
+    #[test]
+    fn world_hash_covers_timer_progress() {
+        let run = |ticks: u32| {
+            let (mut w, cell) = griddle_walker(Block::Griddle);
+            put_item(&mut w, cell, "rice_grains");
+            for _ in 0..ticks {
+                w.tick(&TickInput::default());
+            }
+            w.world_hash()
+        };
+        assert_eq!(run(3), run(3));
+        assert_ne!(run(3), run(4));
     }
 }
