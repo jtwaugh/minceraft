@@ -16,6 +16,10 @@
 //                          flakes off the snow layers at world `cells` ([x, y, z] of each, from
 //                          snowOnFoliage) near `eye`: more as `wind.strength` (0..1) rises, in bursts
 //                          at the peaks of the sway wave at `wind.phase`, drifting along `wind.dir`
+//   p.spawnPuff(cells, dt)
+//                          a rising puff above each griddle cell ([x, y, z], the cooking ones from the
+//                          station progress export) at a steady rate (cooking-stations.md 4.3). Puffs have
+//                          sprite 'puff' and a frame 0..7 (puff_0..puff_7) running with age
 //   p.update(dt)           age by dt seconds, drop the expired
 //   p.list                 live particles: { pos: [x, y, z], vel, age, life, size, snow, sprite, frame }
 //   p.count                how many are live
@@ -43,6 +47,12 @@ const WAKE_RATE = 12; // particles per second behind one lured fish
 const WAKE_LIFE = 0.4; // seconds
 const WAKE_SIZE = 0.07;
 
+const PUFF_RATE = 4; // puffs per second above one cooking cell
+const PUFF_LIFE = 0.8; // seconds
+const PUFF_FRAMES = 8;
+const PUFF_RISE = 0.5; // blocks per second
+const PUFF_SIZE = 0.25;
+
 const SNOW_RADIUS = 24; // blocks from the eye; farther snow drops nothing
 const SNOW_RATE = 0.5; // flakes per second from one cell at the peak of a full-strength gust
 const SNOW_FALL = 1.1; // blocks per second
@@ -51,11 +61,15 @@ const SNOW_LIFE = 1.6; // seconds
 const SNOW_SIZE = 0.025;
 const SNOW_MAX = 256; // live flakes at most
 
-export const PARTICLE_TEXTURES = [...Array.from({ length: SPLASH_FRAMES }, (_, i) => `splash_${i}`), 'fishing_wake'];
+export const PARTICLE_TEXTURES = [
+  ...Array.from({ length: SPLASH_FRAMES }, (_, i) => `splash_${i}`),
+  'fishing_wake',
+  ...Array.from({ length: PUFF_FRAMES }, (_, i) => `puff_${i}`),
+];
 
-/** The texture name particle `p` is drawn with: splash_<frame>, fishing_wake, or null (snow, misses: a box). */
+/** The texture name particle `p` is drawn with: splash_<frame>, puff_<frame>, fishing_wake, or null (snow, misses: a box). */
 export function particleTexture(p) {
-  const name = p.sprite === 'splash' ? `splash_${p.frame ?? 0}` : p.sprite;
+  const name = p.sprite === 'splash' || p.sprite === 'puff' ? `${p.sprite}_${p.frame ?? 0}` : p.sprite;
   return PARTICLE_TEXTURES.includes(name) ? name : null;
 }
 
@@ -78,6 +92,7 @@ export function snowOnFoliage(blocks, size, pad, origin) {
 export function createParticles() {
   const list = [];
   let seed = 0x9e3779b9, flakes = 0;
+  const puffs = new Map(); // cell key -> puffs owed, carried between frames
   let wakes = new Map(); // lured fish id -> particles owed, carried between frames
   const rand = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -121,6 +136,17 @@ export function createParticles() {
       }
       wakes = owed;
     },
+    spawnPuff(cells, dt) {
+      const live = new Set();
+      for (const [x, y, z] of cells) {
+        const key = `${x},${y},${z}`;
+        live.add(key);
+        let n = (puffs.get(key) ?? 0) + PUFF_RATE * dt;
+        for (; n >= 1; n--) list.push({ pos: [x + 0.5, y + 1, z + 0.5], vel: [0, PUFF_RISE, 0], age: 0, life: PUFF_LIFE, size: PUFF_SIZE, sprite: 'puff', frame: 0 });
+        puffs.set(key, n);
+      }
+      for (const key of puffs.keys()) if (!live.has(key)) puffs.delete(key);
+    },
     spawnSnow(cells, eye, wind, dt) {
       const [ux, uz] = wind.dir;
       if (wind.strength <= 0 || (ux === 0 && uz === 0)) return;
@@ -148,6 +174,7 @@ export function createParticles() {
         } else {
           for (let k = 0; k < 3; k++) p.pos[k] += p.vel[k] * dt;
           if (p.sprite === 'splash') p.frame = Math.min(SPLASH_FRAMES - 1, Math.floor((p.age / p.life) * SPLASH_FRAMES));
+          else if (p.sprite === 'puff') p.frame = Math.min(PUFF_FRAMES - 1, Math.floor((p.age / p.life) * PUFF_FRAMES));
         }
       }
     },

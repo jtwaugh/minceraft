@@ -93,6 +93,7 @@ function fakeWalk() {
     drain_events: () => w.pending.splice(0),
     target_box: () => w.box, preview_rule: () => -1, last_rule: () => -1, rule_action: () => '',
     belt_len: () => 0, selected_slot: () => 0, hands: () => '', held: () => 'empty', swing_phase: () => 0, use_phase: () => 0,
+    station_progress: () => [], station_progress_names: () => [],
     bobber: () => [], fish: () => [], fish_species: () => [], fish_lured: () => [],
     time_of_day: () => 0.25, day_ticks: () => 24000, day_frozen: () => true, sun_dir_at: () => [0, 1, 0], daylight_at: () => 1,
   };
