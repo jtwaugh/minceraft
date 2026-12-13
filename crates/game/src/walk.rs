@@ -1672,7 +1672,10 @@ impl Walker {
     fn advance_griddles(&mut self) {
         let cells: Vec<[i32; 3]> = self.stations.iter().map(|(c, _)| c).collect();
         for cell in cells {
-            let block = self.world.block_at(cell[0], cell[1], cell[2]);
+            let block = match self.floating.as_ref().and_then(|f| f.blocks.get(&cell)) {
+                Some(&id) => Block::from_u8(id),
+                None => self.world.block_at(cell[0], cell[1], cell[2]),
+            };
             if block.info().name != "griddle" {
                 continue;
             }
