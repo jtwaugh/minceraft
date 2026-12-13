@@ -62,6 +62,7 @@ import { createMessage, reportedBy } from './message.js';
 import { createOutlineHold } from './outlinehold.js';
 import { createStream, regionOf } from './stream.js';
 import { createParticles } from './particles.js';
+import { readStationProgress } from './itemmodel.js';
 import { readDay } from './daylook.js';
 
 const PULSE_SECONDS = 0.4;
@@ -151,6 +152,7 @@ export function createController({ input, walk, fly, clock, document, flying = f
       particles.spawnMisses(events);
       particles.spawnSplash(events, readBobber(walk)?.pos);
       particles.spawnWake(readFish(walk), dt);
+      particles.spawnPuff(readStationProgress(walk).filter((s) => s.station === 'griddle' && s.total > 0 && !s.done).map((s) => s.cell), dt);
       if (snow) particles.spawnSnow(snow.cells, eye, snow.wind, dt);
       particles.update(dt);
       Object.assign(state, { inventory: input.inventory, chest, dead, ticks, alpha, eye, yaw, pitch, fov, aim: readAim(walk, alpha), outline: outline ? outline.view() : null, belt, hud, underwater, day: readDay(walk, alpha), events, particles: particles.list, particleCount: particles.count });
