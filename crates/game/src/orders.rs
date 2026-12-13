@@ -171,7 +171,7 @@ mod tests {
     #[test]
     fn draws_follow_the_weights_in_table_order() {
         let c = weighted(
-            "count = 1\n[[order]]\nitem = \"wheat\"\nweight = 3\n\
+            "count = 1\nresult_seconds = 8\n[[order]]\nitem = \"wheat\"\nweight = 3\n\
              [[order]]\nitem = \"raw_salmon\"\nweight = 1\n",
         );
         let mut rng = Rng::new(3);
@@ -185,14 +185,15 @@ mod tests {
             "{wheat}"
         );
         // A single entry is always drawn.
-        let one = weighted("count = 1\n[[order]]\nitem = \"wheat\"\nweight = 5\n");
+        let one =
+            weighted("count = 1\nresult_seconds = 8\n[[order]]\nitem = \"wheat\"\nweight = 5\n");
         assert!((0..100).all(|_| draw_entry(&one, &mut rng).item == "wheat"));
     }
 
     #[test]
     fn serve_closes_the_first_match_only() {
         let c = weighted(
-            "count = 1\n[[order]]\nitem = \"wheat\"\nweight = 1\n\
+            "count = 1\nresult_seconds = 8\n[[order]]\nitem = \"wheat\"\nweight = 1\n\
              [[order]]\nitem = \"raw_salmon\"\nweight = 1\n",
         );
         let mut o = Orders::new();

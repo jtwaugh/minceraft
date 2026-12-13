@@ -9,6 +9,9 @@
 # Orders drawn at the start of each service phase. At least 1.
 count = 3
 
+# Seconds the result panel stays on screen over the new day. At least 1.
+result_seconds = 8
+
 # `item` must be defined in items.toml. `weight` must be positive.
 [[order]]
 item = "raw_salmon"

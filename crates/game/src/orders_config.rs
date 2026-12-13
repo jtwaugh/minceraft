@@ -17,6 +17,8 @@ pub struct OrderEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OrdersConfig {
     pub count: u32,
+    /// Seconds the result panel stays up over the new day. At least 1.
+    pub result_seconds: u32,
     pub entries: Vec<OrderEntry>,
 }
 
@@ -47,6 +49,13 @@ impl OrdersConfig {
             .and_then(|n| u32::try_from(n).ok())
             .filter(|&n| n >= 1)
             .ok_or_else(|| bad("count", "must be an integer of at least 1"))?;
+        let result_seconds = root
+            .get("result_seconds")
+            .ok_or_else(|| err(DataErrorKind::MissingKey("result_seconds".into())))?
+            .as_integer()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n >= 1)
+            .ok_or_else(|| bad("result_seconds", "must be an integer of at least 1"))?;
         let list = root
             .get("order")
             .and_then(|o| o.as_array())
@@ -75,7 +84,11 @@ impl OrdersConfig {
                 weight,
             });
         }
-        Ok(OrdersConfig { count, entries })
+        Ok(OrdersConfig {
+            count,
+            result_seconds,
+            entries,
+        })
     }
 }
 
@@ -94,6 +107,7 @@ mod tests {
     fn shipped_file_loads_in_table_order() {
         let c = OrdersConfig::default_orders().unwrap();
         assert_eq!(c.count, 3);
+        assert_eq!(c.result_seconds, 8);
         let names: Vec<_> = c.entries.iter().map(|e| e.item.as_str()).collect();
         assert_eq!(names, ["raw_salmon", "raw_mackerel", "wheat"]);
         assert!(c.entries.iter().all(|e| e.weight >= 1));
@@ -101,7 +115,8 @@ mod tests {
 
     #[test]
     fn unknown_item_is_rejected() {
-        let e = load("count = 1\n[[order]]\nitem = \"gold\"\nweight = 1\n").unwrap_err();
+        let e = load("count = 1\nresult_seconds = 8\n[[order]]\nitem = \"gold\"\nweight = 1\n")
+            .unwrap_err();
         assert!(e.to_string().starts_with("orders.toml: "));
         assert_unknown_item(e, DataFile::Orders, "order 1", "gold");
     }
@@ -109,14 +124,16 @@ mod tests {
     #[test]
     fn non_positive_weight_is_rejected() {
         for w in ["0", "-2"] {
-            let t = format!("count = 1\n[[order]]\nitem = \"wheat\"\nweight = {w}\n");
+            let t = format!(
+                "count = 1\nresult_seconds = 8\n[[order]]\nitem = \"wheat\"\nweight = {w}\n"
+            );
             assert_bad_entry(load(&t).unwrap_err(), DataFile::Orders, "wheat", "weight");
         }
     }
 
     #[test]
     fn count_below_one_is_rejected() {
-        let t = "count = 0\n[[order]]\nitem = \"wheat\"\nweight = 1\n";
+        let t = "count = 0\nresult_seconds = 8\n[[order]]\nitem = \"wheat\"\nweight = 1\n";
         assert_bad_entry(
             load(t).unwrap_err(),
             DataFile::Orders,
@@ -126,13 +143,37 @@ mod tests {
     }
 
     #[test]
+    fn bad_result_seconds_is_rejected() {
+        for v in ["0", "-1", "2.5", "\"x\""] {
+            let t = format!(
+                "count = 1\nresult_seconds = {v}\n[[order]]\nitem = \"wheat\"\nweight = 1\n"
+            );
+            assert_bad_entry(
+                load(&t).unwrap_err(),
+                DataFile::Orders,
+                "result_seconds",
+                "at least 1",
+            );
+        }
+        assert_missing_key(
+            load("count = 1\n[[order]]\nitem = \"wheat\"\nweight = 1\n").unwrap_err(),
+            DataFile::Orders,
+            "result_seconds",
+        );
+    }
+
+    #[test]
     fn missing_and_malformed_data() {
         assert_missing_key(
-            load("[[order]]\nitem = \"wheat\"\nweight = 1\n").unwrap_err(),
+            load("result_seconds = 8\n[[order]]\nitem = \"wheat\"\nweight = 1\n").unwrap_err(),
             DataFile::Orders,
             "count",
         );
-        assert_missing_key(load("count = 1\n").unwrap_err(), DataFile::Orders, "order");
+        assert_missing_key(
+            load("count = 1\nresult_seconds = 8\n").unwrap_err(),
+            DataFile::Orders,
+            "order",
+        );
         assert_parse_error(load("[").unwrap_err(), DataFile::Orders);
     }
 }
