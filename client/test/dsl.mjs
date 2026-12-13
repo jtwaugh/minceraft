@@ -91,6 +91,7 @@
 // station.progress|total <station> (knife presses or ticks done, and needed, on the first station of that block name holding work or a finished result; 0 when none), station.done <station> (true|false: its item is a finished result),
 // driving (true|false: the player is steering the raft), raft.heading (radians), raft.x|z (raft offset from rest), raft.moved (the raft's distance since mark),
 // sprinting (true|false: the player is sprinting), fov (vertical field of view in degrees, eased while sprinting), health (half-hearts, as the HUD shows it), hearts.full|half|empty, hud.selected, hud.hands, hud.ready (the selected tool when the hands are empty, or none), hud.stowed (true|false: the hands are full, so the tools are stowed), hud.pulse (the hands-frame pulse, 0..1: 1 on the frame a belt key moves the selection while carrying, falling to 0 over 0.4 s; 0 when idle), hud.message (the message line's text, empty when none shows: `expect hud.message =`), hud.orders (the open order names, comma-joined oldest first, or none), hud.orders.count, hud.orders.served|asked (today's counts), phase (gathering|service), phase.left (whole seconds),
+// result.visible (true|false: the finished day's result panel shows), result.served|asked (the finished day's counts), result.seconds (whole seconds the panel has left),
 // layout.scale, layout.problems (count), layout.belt.w (CSS px), layout.belt.fraction (belt width / viewport width): the last `layout` statement's result (an error before any),
 // layout.belt.offcentre (CSS px between the belt panel's centre and the viewport's centre), layout.hud.height (the bottom block, hearts top to belt panel bottom, / viewport height),
 // layout.timer|slotnumbers, layout.hands.label (inside|outside|missing: whether the timer box, every slot-number glyph rect, or the hands' label rect is in the last layout and entirely within the viewport),
@@ -367,6 +368,9 @@ function read(w, path) {
   if (path === 'held.drawn') return heldDraw(s.belt.held)?.key ?? 'none';
   if (path === 'health') return s.hud.hearts.full * 2 + s.hud.hearts.half;
   if (path.startsWith('hearts.')) return s.hud.hearts[path.slice(7)];
+  if (path === 'result.visible') return s.result.visible;
+  if (path === 'result.served' || path === 'result.asked') return s.result[path.slice(7)];
+  if (path === 'result.seconds') return s.result.secondsLeft;
   if (path === 'phase') return s.hud.timer.phase;
   if (path === 'phase.left') return s.hud.timer.secondsLeft;
   if (path === 'hud.selected') return s.hud.selected;

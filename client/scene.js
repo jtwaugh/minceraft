@@ -48,6 +48,7 @@ import { formatWind } from './windreadout.js';
 import { mountHud } from './hud.js';
 import { mountInventory } from './inventoryui.js';
 import { mountChest } from './chestui.js';
+import { mountResult } from './resultui.js';
 import { mountDeath } from './deathui.js';
 import { mountHint, hintScale } from './hintui.js';
 import { mountCue } from './cueui.js';
@@ -450,6 +451,7 @@ const tileset = await fetch('../viewer/textures.json').then((r) => r.json()).cat
 const models = createModelDrawer(gl, tileset, SCENE_TEXTURES);
 mountPanelStyle(document, tileset, '#overlay, #console-input');
 const hud = mountHud(document, tileset);
+const resultView = mountResult(document, tileset);
 const inventoryView = mountInventory(document, tileset);
 const chestView = mountChest(document, tileset, document.body, globalThis, (i) => input.chestPick(i));
 
@@ -746,6 +748,7 @@ function render(now) {
   inventoryView.update(controller.state.inventory, controller.state.belt);
   chestView.update(controller.state.chest);
   deathView.update(controller.state.dead);
+  resultView.update(controller.state.result);
   hud.update(flying ? { ...controller.state.hud, crosshair: false } : controller.state.hud);
   hint.update(input.locked);
   cue.update(waitingForClick(input));

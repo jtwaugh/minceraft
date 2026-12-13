@@ -12,6 +12,7 @@
 //   state.inventory        true while the inventory view is open; the sim ticks on with neutral input
 //   state.chest            null, or { cell, slots, refused } while a chest view is open (walk.chest_open); slots are item
 //                          names, null when empty; refused is true while a full chest is refusing a deposit (shake). Input is dropped and the sim ticks on, as for the inventory
+//   state.result           the finished day's panel (resultui.js resultModel) plus `served`, `asked`, `secondsLeft`, read from the walk's day_result_* each frame
 //   state.dead             true while the player is dead (walk.dead()); input is dropped and ignored
 //   c.respawn()            while dead, queue the `respawn` command on the walk, leave the death mode and
 //                          ask for the pointer again; does nothing while alive
@@ -58,6 +59,7 @@
 import { stepWalk } from './walk.js';
 import { readAim, readBelt, readBobber, readFish } from './overlay.js';
 import { hudModel } from './hud.js';
+import { resultModel } from './resultui.js';
 import { createMessage, reportedBy } from './message.js';
 import { createOutlineHold } from './outlinehold.js';
 import { createStream, regionOf } from './stream.js';
@@ -148,12 +150,13 @@ export function createController({ input, walk, fly, clock, document, flying = f
       message?.feed(events, ticks);
       outline?.feed(events, ticks, state.aim); // state.aim is still the previous frame's: what the player saw when pressing
       const hud = hudModel({ belt, health: walk.health(), maxHealth: walk.max_health(), phase: walk.phase(), secondsLeft: walk.phase_seconds_left(), pulse, message: message?.view(), orders: { open: Array.from(walk.open_order_names()), served: walk.orders_served(), asked: walk.orders_asked() } });
+      const result = { served: walk.day_result_served(), asked: walk.day_result_asked(), secondsLeft: walk.day_result_seconds_left() };
       particles.spawnMisses(events);
       particles.spawnSplash(events, readBobber(walk)?.pos);
       particles.spawnWake(readFish(walk), dt);
       if (snow) particles.spawnSnow(snow.cells, eye, snow.wind, dt);
       particles.update(dt);
-      Object.assign(state, { inventory: input.inventory, chest, dead, ticks, alpha, eye, yaw, pitch, fov, aim: readAim(walk, alpha), outline: outline ? outline.view() : null, belt, hud, underwater, day: readDay(walk, alpha), events, particles: particles.list, particleCount: particles.count });
+      Object.assign(state, { inventory: input.inventory, chest, dead, ticks, alpha, eye, yaw, pitch, fov, aim: readAim(walk, alpha), outline: outline ? outline.view() : null, belt, hud, result: { ...result, ...resultModel(result) }, underwater, day: readDay(walk, alpha), events, particles: particles.list, particleCount: particles.count });
       return state;
     },
     submitConsole(line) {
