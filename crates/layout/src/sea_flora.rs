@@ -16,15 +16,17 @@ pub struct SeaFloraColumn {
 }
 
 /// How an entry grows: a stack up from the seabed (`blocks` = `[middle,
-/// top]`) or one cell on it (`blocks` = `[block]`).
+/// top]`), or one cell on it (`blocks` = `[block]`): a `Cluster` of
+/// shellfish or a `Cross` (a single crossed-quad plant such as seagrass).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SeaFloraShape {
     Column(SeaFloraColumn),
     Cluster,
+    Cross,
 }
 
 /// One sea flora kind with names resolved. Ranges are inclusive. In the file,
-/// `shape = "column"` takes a `column` table, `"cluster"` none; salts are
+/// `shape = "column"` takes a `column` table, `"cluster"` and `"cross"` none; salts are
 /// unique.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeaFloraEntry {
@@ -84,6 +86,7 @@ fn entry_of(r: crate::sea_flora_rules::FloraRule) -> SeaFloraEntry {
             height_max,
             surface_gap_min,
         }),
+        None if r.cross => SeaFloraShape::Cross,
         None => SeaFloraShape::Cluster,
     };
     SeaFloraEntry {

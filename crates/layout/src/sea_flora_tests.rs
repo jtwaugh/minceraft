@@ -30,6 +30,20 @@ salt = 2
 chance = 0.3
 "#;
 
+const CROSS: &str = r#"
+[[sea_flora]]
+name = "grass"
+shape = "cross"
+blocks = ["oyster"]
+habitats = ["temperate_open"]
+bottom = ["sand"]
+depth_min = 1
+depth_max = 8
+cluster_scale = 8.0
+salt = 4
+chance = 0.5
+"#;
+
 const COLUMN: &str = "column = { height_min = 3, height_max = 12, surface_gap_min = 0 }\n";
 
 fn load(text: &str) -> Result<SeaFlora, String> {
@@ -194,4 +208,23 @@ fn unknown_field_is_rejected() {
 fn shipped_equals_bundled_file() {
     let text = include_str!("../../../data/sea_flora.toml");
     assert_eq!(SeaFlora::shipped(), load(text).unwrap());
+}
+
+#[test]
+fn cross_parses_as_one_cell() {
+    let f = load(CROSS).unwrap();
+    assert_eq!(f.entries[0].shape, SeaFloraShape::Cross);
+    assert_eq!(f.entries[0].blocks, [terrain::block_id("oyster").unwrap()]);
+}
+
+#[test]
+fn cross_rejects_column_table_and_two_blocks() {
+    rejects(
+        &CROSS.replace("chance", &format!("{COLUMN}chance")),
+        "sea flora 'grass': shape 'cross'",
+    );
+    rejects(
+        &CROSS.replace("[\"oyster\"]", "[\"oyster\", \"scallop\"]"),
+        "sea flora 'grass': a cross takes 1 block(s)",
+    );
 }
