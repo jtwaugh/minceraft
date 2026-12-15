@@ -105,6 +105,8 @@ fn new_flora_decorates_its_tile() {
         Block::Johannesort,
         Block::Smorblomma,
         Block::Midsommarblomster,
+        Block::Strandtrift,
+        Block::Fetknopp,
     ] {
         let mut r = island(0);
         put(&mut r, 20, TOP, 20, b);
