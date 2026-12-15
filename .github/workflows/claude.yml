@@ -107,7 +107,7 @@ jobs:
     # The runner job applies it (ubuntu-latest when unset or offline).
     # test_factory_runner_policy.py keeps it off fork-reachable jobs.
     runs-on: ${{ fromJSON(needs.runner.outputs.runs-on || '"ubuntu-latest"') }}
-    timeout-minutes: 60
+    timeout-minutes: 120
     permissions:
       contents: write
       pull-requests: write
@@ -176,7 +176,7 @@ jobs:
           include_comments_by_actor: jtwaugh,claude[bot]
           track_progress: true
           claude_args: |
-            --max-turns 80
+            --max-turns 200
             --allowedTools "${{ env.ALLOWED_TOOLS }}"
             --append-system-prompt "${{ env.RULES }}"
 
@@ -202,7 +202,7 @@ jobs:
     # Whether the job got a warm worker, from the same expression as runs-on.
     env:
       WARM: ${{ fromJSON(inputs.runner || vars.FACTORY_RUNNER || '"ubuntu-latest"') != 'ubuntu-latest' }}
-    timeout-minutes: 60
+    timeout-minutes: 120
     permissions:
       contents: write
       pull-requests: write
@@ -308,7 +308,7 @@ jobs:
             question saying why you stopped (name any issue you opened), and
             each option as one string.
           claude_args: |
-            --max-turns 80
+            --max-turns 200
             --json-schema '${{ steps.schema.outputs.json }}'
             --allowedTools "${{ env.ALLOWED_TOOLS }},Bash(git checkout -b claude/*),Bash(git switch -c claude/*),Bash(git add:*),Bash(git commit:*),Bash(git push -u origin claude/*),Bash(git push origin claude/*),Bash(date:*)"
             --append-system-prompt "${{ env.RULES }}"
