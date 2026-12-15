@@ -138,14 +138,15 @@ def started_report(snap, now):
     from factory_stalled_tickets import state_of
     words = {"running": "Claude is building it", "starting": "just started",
              "open-pr": "the tick opens its PR on the next tick", "restart": "the tick starts it again",
-             "asked": "WAITING ON YOU: question open", "ask": "WAITING ON YOU: asks on the next tick"}
+             "asked": "WAITING ON YOU: question open", "ask": "WAITING ON YOU: asks on the next tick",
+             "stopped": "WAITING ON YOU: Claude stopped and asked"}
     lines, stuck = [], 0
     for t in sorted(snap.issues, key=lambda i: i["number"]):
         found = state_of(snap, t, now)
         if not found:
             continue
         last = when(max(c["created_at"] for c in t["comments"] if MARKER in (c.get("body") or "")))
-        what = f"{words[found[0]]} ({found[1]}; last started {ago(last, now)})"
+        what = f"{words.get(found[0], found[0])} ({found[1]}; last started {ago(last, now)})"
         if found[0] in ("open-pr", "restart") and (now - last).total_seconds() > 2 * STUCK_AFTER:
             what, stuck = "STUCK: " + what, 1
         lines.append(f"    #{t['number']}: {what}")
