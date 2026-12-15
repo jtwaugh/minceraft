@@ -7,9 +7,9 @@
 // One statement per line; `#` starts a comment. A file holds one or more cases.
 //
 //   case <name>                 a fresh world: fake canvas/document/window, new sim
-//   start fly|walk [raft] [debug] [stream] [at <x> <z>]  mode, and the raft test scene (default: walk, no terrain);
+//   start fly|walk [raft] [orders] [debug] [stream] [at <x> <z>]  mode, and the raft test scene (default: walk, no terrain);
 //                               the raft scene has three loose seeds on its islet and
-//                               implies debug; `debug` turns the console keys on elsewhere;
+//                               implies debug; `orders` turns orders on (the Play entry's ?play=1); `debug` turns the console keys on elsewhere;
 //                               `stream` is a streamed world (seed 12345) starting over region 0 0,
 //                               meshing one region per frame (`at <x> <z>` starts elsewhere, 72 up); every frame's new and remeshed regions
 //                               are meshed on the CPU as scene.js does (client/regionmesh.js, no upload)
@@ -35,6 +35,7 @@
 //   stock <n>                   set what is left of today's fish stock (0: no fish will bite until the daily reset)
 //   face animal|fish            turn to look at the first animal or fish (a mousemove)
 //   approach animal             teleport next to the first animal (it flees; reach is short)
+//   pick chest <n>              queue a pick of slot n (from 1) of the open chest; ends chest mode and relocks
 //   held <held>                 what the player holds: empty, tool:hoe, item:seeds
 //   drop <n>                    teleport n blocks up, to fall back and take fall damage
 //   stand field                 teleport onto the raft scene's field and look straight down
@@ -43,6 +44,10 @@
 //   stand deck                  teleport onto the raft's deck, a cell south of the helm, level gaze
 //   stand counter               teleport onto the deck cell beside the raft's first counter (wherever the raft
 //                               is now), looking at the counter's top
+//   stand chest                 the same for the raft's first chest, on its +Z side
+//   stand hatch                 the same for the raft's serving hatch (E serves the carried item there)
+//   give <item>                 put one unit of an item in the hands (the console's `give item`);
+//                               `give order` gives the oldest open order's item
 //   place flower dandelion|rose   put that flower on the raft scene's field, in the cell the player
 //                               looks at after `stand field`; `place tall_grass` puts tall grass there,
 //                               `place air` clears it again
@@ -70,7 +75,7 @@
 // meshed plus remeshed, chunks the sim loaded as in the controller's `regions.chunks`, and vertices uploaded
 // over all mesh kinds: each meshed region joins the upload queue of client/uploadqueue.js, budget
 // UPLOAD_VERTS_PER_FRAME, and counts in the frame the queue lets it through, as in scene.js), render.faults (stream only: crack faults client/meshcheck.js finds in the `opaque` part of
-// every region meshed or remeshed since the case began; 0 when the meshes have no cracks), mode (fly|walk|console|inventory|death; death while the player is dead), console.last (last command output line, or none),
+// every region meshed or remeshed since the case began; 0 when the meshes have no cracks), mode (fly|walk|console|inventory|chest|death; death while the player is dead), console.last (last command output line, or none),
 // console.lines (output lines so far), console.text (the box), cheated, time (time of day, 0..1), time.frozen, sun.x|y|z (unit vector toward the sun this frame, time of day plus alpha), daylight (scene brightness this frame), locked, prompt (the click cue text, "Click to play", while the game waits for a click, else null; `expect prompt = none` tests for null), hint (open|folded: the controls hint panel), ticks, alpha, yaw, pitch, eye.x|y|z,
 // moved (distance since mark), moved.x|y|z, lock_requests, target.kind
 // (none|block|entity), target.id, target.face, rule.primary|secondary|last
@@ -81,16 +86,19 @@
 // field.ground and field.crop (block names at the field's middle tile, or air),
 // flower.block (block name in the cell `place` filled, or air),
 // planter.ground and planter.crop (the same for the first planter),
+// chest.open (the open chest's raft-local cell `x,y,z`, or none), chest.slot.<n> (the item in slot n of the open chest, counting from 1, or none), chest.refused (true|false: a full chest refused a deposit within the last few ticks),
 // station.count (items on raft stations), station.item counter (the item on the raft's first counter, or none),
+// station.progress|total <station> (knife presses or ticks done, and needed, on the first station of that block name holding work or a finished result; 0 when none), station.done <station> (true|false: its item is a finished result),
 // driving (true|false: the player is steering the raft), raft.heading (radians), raft.x|z (raft offset from rest), raft.moved (the raft's distance since mark),
-// sprinting (true|false: the player is sprinting), fov (vertical field of view in degrees, eased while sprinting), health (half-hearts, as the HUD shows it), hearts.full|half|empty, hud.selected, hud.hands, hud.ready (the selected tool when the hands are empty, or none), hud.stowed (true|false: the hands are full, so the tools are stowed), hud.pulse (the hands-frame pulse, 0..1: 1 on the frame a belt key moves the selection while carrying, falling to 0 over 0.4 s; 0 when idle), phase (gathering|service), phase.left (whole seconds),
+// sprinting (true|false: the player is sprinting), fov (vertical field of view in degrees, eased while sprinting), health (half-hearts, as the HUD shows it), hearts.full|half|empty, hud.selected, hud.hands, hud.ready (the selected tool when the hands are empty, or none), hud.stowed (true|false: the hands are full, so the tools are stowed), hud.pulse (the hands-frame pulse, 0..1: 1 on the frame a belt key moves the selection while carrying, falling to 0 over 0.4 s; 0 when idle), hud.message (the message line's text, empty when none shows: `expect hud.message =`), hud.orders (the open order names, comma-joined oldest first, or none), hud.orders.count, hud.orders.served|asked (today's counts), phase (gathering|service), phase.left (whole seconds),
+// result.visible (true|false: the finished day's result panel shows), result.served|asked (the finished day's counts), result.seconds (whole seconds the panel has left),
 // layout.scale, layout.problems (count), layout.belt.w (CSS px), layout.belt.fraction (belt width / viewport width): the last `layout` statement's result (an error before any),
 // layout.belt.offcentre (CSS px between the belt panel's centre and the viewport's centre), layout.hud.height (the bottom block, hearts top to belt panel bottom, / viewport height),
 // layout.timer|slotnumbers, layout.hands.label (inside|outside|missing: whether the timer box, every slot-number glyph rect, or the hands' label rect is in the last layout and entirely within the viewport),
 // wind.dir.x|z, wind.strength, wind.sway (the per-frame windstate.js result for the eye, the walk's wind pin
 // and the reduced-motion setting, as of the last frame), wind.readout (the debug overlay's wind line),
 // particles (live particles: a burst per `forage_missed` event, gone after about 0.6 s of frames),
-// events.foraged (`foraged` events seen since the case began), events.overbudget (stream only: frames whose work,
+// events.foraged (`foraged` events seen since the case began), events.entered_water (likewise), events.overbudget (stream only: frames whose work,
 // as counted for the work paths, went over a budget in client/workbudget.js; each is an event
 // `overbudget <field>=<value> ...` naming the fields over, e.g. `expect no event overbudget`),
 // events (number of events seen since the case began), sim_tick (the sim's tick count), paused, animals (alive or dying), animals.dying (how many are dying), animals.hurt (how many are flashing), bobber (none|flying|floating|resting|dipping; a cast is a secondary press with the rod held), bobber.near <x> <y> <z> <r> (1 if the bobber is within r blocks of that point, else 0), fish (fish in the world), fish.near <x> <y> <z> <r> (fish within r blocks of that point; the path takes arguments: `expect fish.near 10 64 3 5 = 1`).
@@ -115,6 +123,7 @@ import { layoutChecks } from '../hudcheck.js';
 import { createWindState } from '../windstate.js';
 import { formatWind } from '../windreadout.js';
 import { SWAY_SPEED } from '../sway.js';
+import { readStationProgress } from '../itemmodel.js';
 import { spawnTestItems, readAnimals, readFish, readBobber, faceAnimal, spawnTestAnimals } from '../overlay.js';
 
 let ready = false;
@@ -175,7 +184,7 @@ export function parse(src) {
   return cases;
 }
 
-function world({ mode = 'walk', raft = false, debug = raft, stream = false, at = [50.5, 40.5], budget = 1, damage = null }) {
+function world({ mode = 'walk', raft = false, orders = false, debug = raft, stream = false, at = [50.5, 40.5], budget = 1, damage = null }) {
   init();
   const target = (extra) => Object.assign(new EventTarget(), extra);
   const canvas = target({
@@ -199,6 +208,7 @@ function world({ mode = 'walk', raft = false, debug = raft, stream = false, at =
   const scene = raft ? new Scene() : null;
   const walk = raft ? Walk.in_scene(scene) : stream ? Walk.streamed(STREAM_SEED, at[0], 72, at[1]) : new Walk(32, 70.5, 32);
   if (raft) spawnTestItems(walk);
+  if (orders) walk.set_orders_on(true);
   const fly = stream ? new FlyCamera(at[0], 110, at[1]) : new FlyCamera(32, 94, 32);
   const controller = createController({
     input, walk, fly, clock: new SimClock(), document, flying: mode === 'fly', stream: stream ? { budget } : null,
@@ -217,10 +227,11 @@ function world({ mode = 'walk', raft = false, debug = raft, stream = false, at =
   const frame = controller.frame;
   controller.frame = (dt) => {
     const state = frame(dt);
-    const [x, , z] = state.eye;
-    const wind = windState.frame(x, z, walk.sim_tick(), state.alpha, dt, w.reduced, walk.wind_pin());
+    const [x, y, z] = state.eye;
+    const wind = windState.frame(x, y, z, walk.sim_tick(), state.alpha, dt, w.reduced, walk.wind_pin());
     if (w.reduced) wind.dir = [0, 0]; // as scene.js does
-    w.wind = { ...wind, readout: formatWind(wind.vec[0], wind.vec[1], wind.strength, windField.roughness(x, z), windField.ground_multiplier(x, z)) };
+    const terrain = windField.terrain_factors(x, y, z, walk.sim_tick() + state.alpha);
+    w.wind = { ...wind, readout: formatWind(wind.vec[0], wind.vec[1], wind.strength, windField.roughness(x, z), windField.ground_multiplier(x, z), ...terrain) };
     hint.update(input.locked);
     seen.push(...state.events);
     if (most) {
@@ -265,11 +276,20 @@ function flowerCell(w) {
   return [fx + m, w.scene.field_y + 1, fz + m];
 }
 
+/** The raft-local cell of the raft scene's first chest (z, then x, then y order of the block array). */
+function chestCell(w, block = B.chest, name = 'chest') {
+  const blocks = w.scene.raft_blocks(), size = w.scene.size;
+  const at = blocks.indexOf(block);
+  if (at < 0) throw new Error(`the raft scene has no ${name}`);
+  const col = Math.floor(at / 128);
+  return [w.scene.min + (col % size), at % 128, w.scene.min + Math.floor(col / size)];
+}
+
 function read(w, path) {
   const s = w.controller.state;
   const d = s.eye.map((v, i) => v - w.mark[i]);
   const axis = { x: 0, y: 1, z: 2 };
-  if (path === 'mode') return w.input.dead ? 'death' : w.input.console ? 'console' : w.input.inventory ? 'inventory' : s.flying ? 'fly' : 'walk';
+  if (path === 'mode') return w.input.dead ? 'death' : w.input.console ? 'console' : w.input.inventory ? 'inventory' : w.input.chest ? 'chest' : s.flying ? 'fly' : 'walk';
   if (path.startsWith('console.') || path === 'cheated') {
     w.output.push(...w.walk.drain_command_output());
     if (path === 'cheated') return w.walk.cheated();
@@ -310,6 +330,7 @@ function read(w, path) {
   }
   if (path === 'particles') return s.particleCount;
   if (path === 'events.foraged') return w.events.filter((e) => e.startsWith('foraged ')).length;
+  if (path === 'events.entered_water') return w.events.filter((e) => e.startsWith('entered_water')).length;
   if (path === 'events.overbudget') {
     if (!w.most) throw new Error(`${path} needs \`start ... stream\``);
     return w.events.filter((e) => e.startsWith('overbudget ')).length;
@@ -337,6 +358,9 @@ function read(w, path) {
   if (['ticks', 'alpha', 'yaw', 'pitch', 'fov', 'underwater'].includes(path)) return s[path];
   if (path === 'belt.selected') return s.belt.selected;
   if (/^belt\.slot\.[1-9]$/.test(path)) return s.belt.slots[+path.slice(-1) - 1] ?? 'none';
+  if (path === 'chest.open') return s.chest ? s.chest.cell.join(',') : 'none';
+  if (/^chest\.slot\.\d+$/.test(path)) return s.chest?.slots[+path.slice(11) - 1] ?? 'none';
+  if (path === 'chest.refused') return w.walk.chest_refused();
   if (path === 'hands') return s.belt.hands ?? 'none';
   if (path === 'held') return s.belt.held;
   if (path === 'hands.swing') return s.belt.swing;
@@ -344,6 +368,9 @@ function read(w, path) {
   if (path === 'held.drawn') return heldDraw(s.belt.held)?.key ?? 'none';
   if (path === 'health') return s.hud.hearts.full * 2 + s.hud.hearts.half;
   if (path.startsWith('hearts.')) return s.hud.hearts[path.slice(7)];
+  if (path === 'result.visible') return s.result.visible;
+  if (path === 'result.served' || path === 'result.asked') return s.result[path.slice(7)];
+  if (path === 'result.seconds') return s.result.secondsLeft;
   if (path === 'phase') return s.hud.timer.phase;
   if (path === 'phase.left') return s.hud.timer.secondsLeft;
   if (path === 'hud.selected') return s.hud.selected;
@@ -351,6 +378,10 @@ function read(w, path) {
   if (path === 'hud.ready') return s.hud.ready ?? 'none';
   if (path === 'hud.stowed') return s.hud.stowed;
   if (path === 'hud.pulse') return s.hud.pulse;
+  if (path === 'hud.message') return s.hud.message.text;
+  if (path === 'hud.orders') return s.hud.orders.open.join(',') || 'none';
+  if (path === 'hud.orders.count') return s.hud.orders.open.length;
+  if (path === 'hud.orders.served' || path === 'hud.orders.asked') return s.hud.orders[path.slice(11)];
   if (path === 'items') return w.walk.loose_items();
   if (path === 'station.count') return w.walk.station_item_names().length;
   if (path.startsWith('station.item')) { // the first counter's, wherever the raft is
@@ -358,6 +389,13 @@ function read(w, path) {
     const c = Array.from(w.scene.counter), cells = Array.from(w.walk.station_cells());
     const k = cells.findIndex((_, n) => n % 3 === 0 && c.every((v, d) => cells[n + d] === v));
     return k < 0 ? 'none' : w.walk.station_item_names()[k / 3];
+  }
+  if (/^station\.(progress|total|done)/.test(path)) {
+    const [kind, name] = path.split(/\s+/);
+    if (!name) throw new Error('station.progress|total|done <station>');
+    const p = readStationProgress(w.walk).find((e) => e.station === name);
+    if (kind === 'station.done') return p?.done ?? false;
+    return p ? p[kind.slice(8)] : 0;
   }
   if (path === 'fish') return readFish(w.walk).length;
   if (path.startsWith('fish.near')) {
@@ -520,11 +558,12 @@ function step(w, { op, args }) {
       return;
     }
     case 'stand': {
-      if (!['field', 'planter', 'helm', 'deck', 'counter'].includes(args[0]) || !w.scene) throw new Error('stand field|planter|helm|deck|counter (raft scene only)');
-      if (args[0] === 'counter') {
-        const [cx, cy, cz] = w.scene.counter;
+      if (!['field', 'planter', 'helm', 'deck', 'counter', 'chest', 'hatch'].includes(args[0]) || !w.scene) throw new Error('stand field|planter|helm|deck|counter|chest|hatch (raft scene only)');
+      if (['counter', 'chest', 'hatch'].includes(args[0])) {
+        const [cx, cy, cz] = args[0] === 'chest' ? chestCell(w) : args[0] === 'hatch' ? chestCell(w, B.serving_hatch, 'serving hatch') : w.scene.counter;
         const at = (x, y, z) => raftPoint(w, x, y, z);
-        const [sx, sy, sz] = at(cx + 0.5, cy + 1, cz - 0.5);
+        const chest = args[0] !== 'counter'; // a chest's or hatch's +Z face is free deck, level with its cell
+        const [sx, sy, sz] = at(cx + 0.5, cy + (chest ? 0 : 1), cz + (chest ? 1.5 : -0.5));
         w.walk.teleport(sx, sy, sz);
         w.controller.frame(0.05);
         const eye = w.walk.eye(1), [tx, ty, tz] = at(cx + 0.5, cy + 1, cz + 0.5);
@@ -603,7 +642,22 @@ function step(w, { op, args }) {
       }
       return step(w, { op: 'expect', args });
     }
+    case 'pick': {
+      if (args[0] !== 'chest' || !w.input.chest) throw new Error('pick chest <n> (chest mode only)');
+      w.input.chestPick(+args[1] - 1);
+      return;
+    }
     case 'held': w.walk.set_held(args[0]); return;
+    case 'give':
+      if (args.length !== 1) throw new Error('give <item>');
+      {
+        const item = args[0] === 'order' ? w.walk.open_order_names()[0] : args[0];
+        if (!item) throw new Error('no open order to give');
+        w.walk.submit_command(`give item ${item}`);
+        w.controller.frame(0.1);
+        if (read(w, 'hands') !== item) throw new Error(`cannot give ${item}`);
+      }
+      return;
     case 'reduced':
       if (!['on', 'off'].includes(args[0])) throw new Error('reduced on|off');
       w.reduced = args[0] === 'on';
@@ -633,7 +687,7 @@ function step(w, { op, args }) {
   }
 }
 
-const START_USAGE = 'start fly|walk [raft] [debug] [stream] [at <x> <z>]';
+const START_USAGE = 'start fly|walk [raft] [orders] [debug] [stream] [at <x> <z>]';
 
 /** The world options for a `start` line's arguments; throws the usage message when they are bad. */
 function parseStart(args) {
@@ -643,10 +697,10 @@ function parseStart(args) {
   const flags = i < 0 ? rest : rest.slice(0, i);
   const at = i < 0 ? null : rest.slice(i + 1).map(Number);
   if (at && (at.length !== 2 || !at.every(Number.isFinite) || !flags.includes('stream'))) throw new Error(START_USAGE);
-  if (!['fly', 'walk'].includes(mode) || flags.some((f) => !['raft', 'debug', 'stream'].includes(f))) {
+  if (!['fly', 'walk'].includes(mode) || flags.some((f) => !['raft', 'orders', 'debug', 'stream'].includes(f))) {
     throw new Error(START_USAGE);
   }
-  const opts = { mode, raft: flags.includes('raft'), stream: flags.includes('stream') };
+  const opts = { mode, raft: flags.includes('raft'), orders: flags.includes('orders'), stream: flags.includes('stream') };
   if (flags.includes('debug')) opts.debug = true;
   if (at) opts.at = at;
   return opts;

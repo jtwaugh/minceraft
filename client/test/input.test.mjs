@@ -15,7 +15,7 @@ function target(extra = {}) {
   return Object.assign(t, extra);
 }
 
-function setup(debug = true) {
+function setup(debug = true, sampler = new InputSampler()) {
   const canvas = target({
     locks: 0,
     requestPointerLock() {
@@ -30,7 +30,7 @@ function setup(debug = true) {
     },
   });
   const window = target();
-  const input = attachInput({ sampler: new InputSampler(), canvas, document, window, debug });
+  const input = attachInput({ sampler, canvas, document, window, debug });
   const fire = (t, type, props = {}) => {
     const e = Object.assign(new Event(type, { cancelable: true }), props);
     t.dispatchEvent(e);
@@ -83,6 +83,21 @@ test('keys, buttons and wheel become TickInput fields', () => {
   t = s.input.tick();
   assert.deepEqual([t.move_forward, t.secondary, t.secondary_held, t.tool_slot], [0, false, false, 2]);
   assert.equal(s.input.tick().tool_slot, null);
+});
+
+test('chest picks and closes queued on the sampler reach one tick, -1 as null', () => {
+  const sampler = new InputSampler();
+  const s = setup(true, sampler);
+  let t = s.input.tick();
+  assert.deepEqual([t.chest_slot, t.chest_close], [null, false]);
+  sampler.pick_chest_slot(3);
+  sampler.pick_chest_slot(1);
+  sampler.close_chest();
+  t = s.input.tick();
+  assert.deepEqual([t.chest_slot, t.chest_close], [1, true]);
+  t = s.input.tick();
+  assert.deepEqual([t.chest_slot, t.chest_close], [null, false]);
+  assert.equal(t.tool_slot, null);
 });
 
 test('a click between two ticks is not lost and acts once', () => {
@@ -219,4 +234,36 @@ test('Tab closes and relocks; Escape closes without relocking', () => {
   key(s, 'Escape');
   assert.equal(s.input.inventory, false);
   assert.equal(s.canvas.locks, 3);
+});
+
+test('chest mode drops held keys and the pointer, ignores input, a pick queues the slot and relocks', () => {
+  const s = setup();
+  s.lock();
+  s.fire(s.document, 'keydown', { code: 'KeyW', repeat: false });
+  s.input.openChest();
+  assert.equal(s.input.chest, true);
+  assert.equal(s.document.exits, 1);
+  s.fire(s.document, 'keydown', { code: 'KeyA', repeat: false });
+  s.fire(s.document, 'mousemove', { movementX: 40, movementY: 0 });
+  s.fire(s.document, 'mousedown', { button: 0 });
+  s.fire(s.document, 'keydown', { code: 'Backquote', repeat: false });
+  assert.equal(s.input.console, false);
+  const before = s.canvas.locks;
+  s.input.chestPick(2);
+  assert.equal(s.input.chest, false);
+  assert.equal(s.canvas.locks, before + 1);
+  const t = s.input.tick();
+  assert.deepEqual([t.move_forward, t.move_strafe, t.primary, t.chest_slot, t.chest_close], [0, 0, false, 2, false]);
+  assert.equal(s.input.look().yaw, 0);
+});
+
+test('Escape closes the chest view, queuing chest_close and leaving the pointer free', () => {
+  const s = setup();
+  s.lock();
+  s.input.openChest();
+  const before = s.canvas.locks;
+  s.fire(s.document, 'keydown', { code: 'Escape' });
+  assert.equal(s.input.chest, false);
+  assert.equal(s.canvas.locks, before);
+  assert.equal(s.input.tick().chest_close, true);
 });

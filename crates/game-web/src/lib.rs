@@ -79,6 +79,16 @@ impl Tick {
     pub fn tool_slot(&self) -> i32 {
         self.0.tool_slot.map_or(-1, i32::from)
     }
+    /// The slot picked in the open chest view, or -1 for none.
+    #[wasm_bindgen(getter)]
+    pub fn chest_slot(&self) -> i32 {
+        self.0.chest_slot.map_or(-1, i32::from)
+    }
+    /// Whether the open chest view was dismissed this tick.
+    #[wasm_bindgen(getter)]
+    pub fn chest_close(&self) -> bool {
+        self.0.chest_close
+    }
 }
 
 /// Key names are `KeyboardEvent.code` values plus the mouse pseudo-keys of
@@ -109,6 +119,14 @@ impl InputSampler {
     }
     pub fn clear_held(&mut self) {
         self.0.clear_held();
+    }
+    /// Queue a pick of slot `slot` in the open chest view for the next tick.
+    pub fn pick_chest_slot(&mut self, slot: u8) {
+        self.0.pick_chest_slot(slot);
+    }
+    /// Queue closing the open chest view for the next tick.
+    pub fn close_chest(&mut self) {
+        self.0.close_chest();
     }
     /// Whether a `KeyboardEvent.code` is the inventory key, usable while
     /// events are not being forwarded to the sampler.
@@ -303,12 +321,34 @@ fn describe_event(e: &GameEvent) -> String {
         GameEvent::ItemStored { item, chest, slot } => {
             format!("item_stored item={item} chest={} slot={slot}", pos(chest))
         }
+        GameEvent::ItemTaken { item, chest, slot } => {
+            format!("item_taken item={item} chest={} slot={slot}", pos(chest))
+        }
         GameEvent::ChestRestocked { chest, items } => {
             format!(
                 "chest_restocked chest={} items={}",
                 pos(chest),
                 items.join(",")
             )
+        }
+        GameEvent::OrderOpened { order, anchorage } => {
+            format!("order_opened order={order} anchorage={anchorage}")
+        }
+        GameEvent::OrderServed { order, item } => {
+            format!("order_served order={order} item={item}")
+        }
+        GameEvent::DayEnded { served, asked } => {
+            format!("day_ended served={served} asked={asked}")
+        }
+        GameEvent::StationWorked {
+            station,
+            item,
+            progress,
+        } => {
+            format!("station_worked station={station} item={item} progress={progress}")
+        }
+        GameEvent::ItemProcessed { station, from, to } => {
+            format!("item_processed station={station} from={from} to={to}")
         }
         GameEvent::BlockTilled { position, from, to } => {
             format!(
@@ -728,6 +768,11 @@ impl Walk {
             .map_or(-1, |id| id as i32)
     }
 
+    /// Turn orders on or off (off by default).
+    pub fn set_orders_on(&mut self, on: bool) {
+        self.0.set_orders_on(on);
+    }
+
     /// Set what is left of today's fish stock (for tests and tools).
     pub fn set_fish_stock(&mut self, stock: u32) {
         self.0.set_fish_stock(stock);
@@ -826,6 +871,72 @@ impl Walk {
         self.0.station_items().into_iter().map(|(_, i)| i).collect()
     }
 
+    /// The stations with progress or a finished result, six numbers each:
+    /// the raft-local cell `x, y, z`, progress, total, and 1 when done. In
+    /// the order of [`Walk::station_cells`]; station names are in
+    /// [`Walk::station_progress_names`].
+    pub fn station_progress(&self) -> Vec<i32> {
+        self.0
+            .station_progress()
+            .into_iter()
+            .flat_map(|p| {
+                let [x, y, z] = p.cell;
+                [
+                    x,
+                    y,
+                    z,
+                    p.progress as i32,
+                    p.total as i32,
+                    i32::from(p.done),
+                ]
+            })
+            .collect()
+    }
+
+    /// The block name of each station in [`Walk::station_progress`].
+    pub fn station_progress_names(&self) -> Vec<String> {
+        self.0
+            .station_progress()
+            .into_iter()
+            .map(|p| p.station)
+            .collect()
+    }
+
+    /// The names of the open orders at the anchorage, oldest first.
+    pub fn open_order_names(&self) -> Vec<String> {
+        self.0
+            .orders()
+            .open(game::walk::ANCHORAGE)
+            .iter()
+            .map(|o| o.item.clone())
+            .collect()
+    }
+
+    /// Orders closed so far today.
+    pub fn orders_served(&self) -> u32 {
+        self.0.orders().served()
+    }
+
+    /// Orders asked for so far today.
+    pub fn orders_asked(&self) -> u32 {
+        self.0.orders().asked()
+    }
+
+    /// Orders served in the day result on show, 0 when none shows.
+    pub fn day_result_served(&self) -> u32 {
+        self.0.day_result().map_or(0, |(r, _)| r.served)
+    }
+
+    /// Orders asked in the day result on show, 0 when none shows.
+    pub fn day_result_asked(&self) -> u32 {
+        self.0.day_result().map_or(0, |(r, _)| r.asked)
+    }
+
+    /// Whole seconds the day result still shows; 0 when none shows.
+    pub fn day_result_seconds_left(&self) -> u32 {
+        self.0.day_result().map_or(0, |(_, s)| s)
+    }
+
     /// The occupied chest slots, three numbers each: the chest's raft-local
     /// cell `x, y, z`. Item names are in [`Walk::chest_item_names`], in the
     /// same order.
@@ -845,6 +956,22 @@ impl Walk {
     /// Whether a full chest refused a deposit within the last few ticks.
     pub fn chest_refused(&self) -> bool {
         self.0.chest_refused()
+    }
+
+    /// The raft-local cell `x, y, z` of the chest whose slot view is open,
+    /// or empty when none is.
+    pub fn chest_open(&self) -> Vec<i32> {
+        self.0.open_chest().map_or_else(Vec::new, |c| c.to_vec())
+    }
+
+    /// The item name in each slot of the open chest, in slot order, `""`
+    /// for an empty slot; empty when no chest is open.
+    pub fn chest_open_slots(&self) -> Vec<String> {
+        self.0
+            .open_chest_slots()
+            .into_iter()
+            .map(Option::unwrap_or_default)
+            .collect()
     }
 
     /// What the last chest restock could not fit: chest cell `x,y,z` and count,
@@ -948,7 +1075,7 @@ fn with_default_commands(mut walker: Walker) -> Result<Walk, JsError> {
 /// The wind function (`game::wind_field::Wind`) for one world seed, with the
 /// shipped `WindConfig`.
 #[wasm_bindgen]
-pub struct Wind(game::wind_field::Wind);
+pub struct Wind(game::wind_field::Wind, game::wind_grid::GridParams);
 
 #[wasm_bindgen]
 impl Wind {
@@ -958,13 +1085,20 @@ impl Wind {
             .map_err(|e| JsError::new(&e.to_string()))?;
         let rough = game::wind_roughness_config::RoughnessConfig::default_from_data()
             .map_err(|e| JsError::new(&e.to_string()))?;
-        Ok(Wind(game::wind_field::Wind::new(seed, cfg, &rough)))
+        let grid = cfg.texture;
+        Ok(Wind(game::wind_field::Wind::new(seed, cfg, &rough), grid))
     }
 
-    /// `[dx, dz]` in blocks per second; `ticks` is `tick + alpha`.
-    pub fn at(&self, x: f64, z: f64, ticks: f64) -> Vec<f64> {
-        let (dx, dz) = self.0.at(x, z, ticks);
+    /// `[dx, dz]` in blocks per second at `(x, y, z)`; `ticks` is
+    /// `tick + alpha`.
+    pub fn at(&self, x: f64, y: f64, z: f64, ticks: f64) -> Vec<f64> {
+        let (dx, dz) = self.0.at(x, y, z, ticks);
         vec![dx, dz]
+    }
+
+    /// Height to pass to `at` for a caller with none.
+    pub fn surface_height(&self, x: f64, z: f64) -> f64 {
+        self.0.surface_height(x, z)
     }
 
     /// Surface roughness `R` in `[0, 1]` at `(x, z)`.
@@ -980,6 +1114,44 @@ impl Wind {
     /// `clamp(|wind| / speed_ceiling, 0, 1)` for a wind vector from `at`.
     pub fn strength(&self, dx: f64, dz: f64) -> f64 {
         self.0.strength(dx, dz)
+    }
+
+    /// Edge of one terrain grid cell, blocks.
+    pub fn terrain_cell_size(&self) -> i32 {
+        self.1.cell_size
+    }
+
+    /// Cells along one edge of the client's terrain grid.
+    pub fn terrain_grid_width(&self) -> i32 {
+        self.1.width
+    }
+
+    /// The `n x n` block of world-aligned terrain cells with corner cell
+    /// `(origin_cx, origin_cz)` at height `y`, flat and row-major with three
+    /// floats per cell: `[dir_x, dir_z, factor, ...]`. Cell `(origin_cx + i,
+    /// origin_cz + k)` starts at index `3 * (k * n + i)`; `dir` is the unit
+    /// channelled direction (zero in calm wind) and `factor` is
+    /// `shelter * exposure`. Cells are `terrain_cell_size` blocks wide.
+    pub fn terrain_grid(
+        &self,
+        origin_cx: i32,
+        origin_cz: i32,
+        n: usize,
+        y: f64,
+        ticks: f64,
+    ) -> Vec<f32> {
+        let cells = self.0.terrain_grid(origin_cx, origin_cz, n, y, ticks);
+        let mut out = Vec::with_capacity(cells.len() * 3);
+        for c in cells {
+            out.extend([c.dir.0 as f32, c.dir.1 as f32, c.factor as f32]);
+        }
+        out
+    }
+
+    /// `[exposure, shelter, turn]` at `(x, y, z)`, for the readout.
+    pub fn terrain_factors(&self, x: f64, y: f64, z: f64, ticks: f64) -> Vec<f64> {
+        let t = self.0.terrain_at(x, y, z, ticks);
+        vec![t.exposure, t.shelter, t.turn]
     }
 
     /// Unit `[x, z]` direction of a wind vector, zero for zero wind.
@@ -1027,6 +1199,7 @@ mod tests {
         assert_eq!(m.reason_texts()[i], "Hands full: drop with {drop_key}");
         assert_eq!(m.drop_key(), "Q");
         assert_eq!((m.hold_ticks(), m.fade_ticks()), (30, 10));
+        assert_eq!(m.outline_hold_ticks(), 6);
         assert_eq!(m.event_names().len(), m.event_texts().len());
     }
 
@@ -1039,6 +1212,28 @@ mod tests {
         assert_eq!(
             describe_event(&e),
             "fish_bite player=player species=mackerel"
+        );
+    }
+
+    #[test]
+    fn describes_station_work_events() {
+        let e = GameEvent::StationWorked {
+            station: "butcher_block".into(),
+            item: "raw_beef".into(),
+            progress: 2,
+        };
+        assert_eq!(
+            describe_event(&e),
+            "station_worked station=butcher_block item=raw_beef progress=2"
+        );
+        let e = GameEvent::ItemProcessed {
+            station: "butcher_block".into(),
+            from: "raw_beef".into(),
+            to: "sliced_beef".into(),
+        };
+        assert_eq!(
+            describe_event(&e),
+            "item_processed station=butcher_block from=raw_beef to=sliced_beef"
         );
     }
 
@@ -1094,6 +1289,50 @@ mod tests {
                 assert_eq!(r, reference.roughness_at(x, z));
                 assert_eq!(w.ground_multiplier(x, z), reference.ground_multiplier(x, z));
             }
+        }
+    }
+
+    #[test]
+    fn wind_at_matches_the_game_crate_at_any_height() {
+        let cfg = game::wind_config::WindConfig::default_from_data().unwrap();
+        let rough = game::wind_roughness_config::RoughnessConfig::default_from_data().unwrap();
+        let reference = game::wind_field::Wind::new(7, cfg, &rough);
+        let w = Wind::new(7).unwrap_or_else(|_| panic!());
+        for &(x, z) in &[(0.3, 0.7), (-80.1, 33.3), (1000.9, 250.4)] {
+            let surface = w.surface_height(x, z);
+            assert_eq!(surface, reference.surface_height(x, z));
+            for y in [surface, surface + 20.0, 120.0] {
+                let (dx, dz) = reference.at(x, y, z, 100.25);
+                assert_eq!(w.at(x, y, z, 100.25), vec![dx, dz]);
+            }
+        }
+    }
+
+    #[test]
+    fn terrain_exports_match_the_game_crate() {
+        let cfg = game::wind_config::WindConfig::default_from_data().unwrap();
+        let rough = game::wind_roughness_config::RoughnessConfig::default_from_data().unwrap();
+        let grid = cfg.texture;
+        let reference = game::wind_field::Wind::new(7, cfg, &rough);
+        let w = Wind::new(7).unwrap_or_else(|_| panic!());
+        assert_eq!(w.terrain_cell_size(), grid.cell_size);
+        assert_eq!(w.terrain_grid_width(), grid.width);
+        let (n, y, ticks) = (4, 70.0, 100.25);
+        let flat = w.terrain_grid(-2, 3, n, y, ticks);
+        let cells = reference.terrain_grid(-2, 3, n, y, ticks);
+        assert_eq!(flat.len(), 3 * n * n);
+        for (k, c) in cells.iter().enumerate() {
+            assert_eq!(
+                flat[3 * k..3 * k + 3],
+                [c.dir.0 as f32, c.dir.1 as f32, c.factor as f32]
+            );
+        }
+        for &(x, z) in &[(0.3, 0.7), (-80.1, 33.3), (1000.9, 250.4)] {
+            let t = reference.terrain_at(x, y, z, ticks);
+            assert_eq!(
+                w.terrain_factors(x, y, z, ticks),
+                vec![t.exposure, t.shelter, t.turn]
+            );
         }
     }
 
@@ -1319,6 +1558,209 @@ mod tests {
         assert_eq!(w.drain_command_output(), vec!["spawned 2 seeds"]);
         assert!(w.cheated());
     }
+
+    /// A tick aimed from the eye at `at`, with `extra` applied on top.
+    fn aimed(w: &Walk, at: [f64; 3], extra: TickInput) -> TickInput {
+        let eye = w.0.eye(1.0);
+        let d = [0, 1, 2].map(|i| at[i] - eye[i]);
+        TickInput {
+            yaw: d[0].atan2(-d[2]) as f32,
+            pitch: d[1].atan2(d[0].hypot(d[2])) as f32,
+            ..extra
+        }
+    }
+
+    /// Interact aimed at the top of raft cell `cell` at the raft's pose now.
+    fn press_interact(w: &mut Walk, cell: [i32; 3]) {
+        let o = w.0.raft_offset(1.0);
+        let at = [0, 1, 2].map(|i| f64::from(cell[i]) + o[i] + [0.5, 0.99, 0.5][i]);
+        w.0.tick(&aimed(w, at, TickInput::default()));
+        let interact = TickInput {
+            interact: true,
+            ..TickInput::default()
+        };
+        w.0.tick(&aimed(w, at, interact));
+    }
+
+    #[test]
+    fn chest_view_exports_and_a_sampled_pick_withdraw_a_slot() {
+        use game::chests::LevelSupply;
+        let scene = Scene::new();
+        let mut w = Walk::in_scene(&scene).unwrap_or_else(|_| panic!());
+        let supply = |item: &str, count| LevelSupply {
+            item: item.into(),
+            count,
+            chest: 0,
+        };
+        w.0.set_supplies(vec![supply("raw_beef", 2), supply("leather", 1)]);
+        w.0.tick(&TickInput::default());
+        assert!(w.chest_open().is_empty() && w.chest_open_slots().is_empty());
+        let cell = w.0.chest_items()[0].0;
+        // Stand on the deck beside the chest, on whichever side has deck.
+        let dz = if scene.0.cells.contains(&[cell[0], cell[1] - 1, cell[2] - 1]) {
+            -1
+        } else {
+            1
+        };
+        let o = w.0.raft_offset(1.0);
+        w.0.teleport([
+            f64::from(cell[0]) + 0.5 + o[0],
+            f64::from(cell[1]) + o[1],
+            f64::from(cell[2] + dz) + 0.5 + o[2],
+        ]);
+        for _ in 0..20 {
+            w.0.tick(&TickInput::default());
+        }
+        press_interact(&mut w, cell);
+        assert_eq!(w.chest_open(), cell.to_vec());
+        let slots = w.chest_open_slots();
+        assert_eq!(slots.len(), game::chests::slot_count_from_data().unwrap());
+        assert_eq!(&slots[..4], ["raw_beef", "raw_beef", "leather", ""]);
+        w.drain_events();
+
+        let mut sampler = InputSampler::new().unwrap_or_else(|_| panic!());
+        sampler.pick_chest_slot(2);
+        let tick = sampler.drain();
+        assert_eq!((tick.chest_slot(), tick.chest_close()), (2, false));
+        w.tick(&tick);
+        assert_eq!(w.hands(), "leather");
+        assert!(w.chest_open().is_empty() && w.chest_open_slots().is_empty());
+        let taken = format!(
+            "item_taken item=leather chest={},{},{} slot=2",
+            cell[0], cell[1], cell[2]
+        );
+        assert!(w.drain_events().contains(&taken));
+        let idle = sampler.drain();
+        assert_eq!((idle.chest_slot(), idle.chest_close()), (-1, false));
+
+        // Opening again and closing without a pick leaves the hands alone.
+        w.set_held("empty");
+        press_interact(&mut w, cell);
+        assert_eq!(w.chest_open(), cell.to_vec());
+        sampler.close_chest();
+        let tick = sampler.drain();
+        assert!(tick.chest_close());
+        w.tick(&tick);
+        assert!(w.chest_open().is_empty());
+        assert_eq!(w.chest_open_slots(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn day_result_shows_for_result_seconds_of_the_next_gathering() {
+        let scene = Scene::new();
+        let mut w = Walk::in_scene(&scene).unwrap_or_else(|_| panic!());
+        let shown = |w: &Walk| {
+            (
+                w.day_result_served(),
+                w.day_result_asked(),
+                w.day_result_seconds_left(),
+            )
+        };
+        w.set_orders_on(true);
+        for _ in 0..4800 {
+            w.0.tick(&TickInput::default());
+            assert_eq!(shown(&w), (0, 0, 0));
+        }
+        w.0.tick(&TickInput::default());
+        assert_eq!(shown(&w), (0, 3, 8));
+        for _ in 0..158 {
+            w.0.tick(&TickInput::default());
+        }
+        assert_eq!(shown(&w), (0, 3, 1));
+        w.0.tick(&TickInput::default());
+        assert_eq!(shown(&w), (0, 0, 0));
+        w.set_orders_on(false);
+        assert_eq!(shown(&w), (0, 0, 0));
+    }
+
+    #[test]
+    fn day_result_is_empty_with_orders_off() {
+        let scene = Scene::new();
+        let mut w = Walk::in_scene(&scene).unwrap_or_else(|_| panic!());
+        for _ in 0..4900 {
+            w.0.tick(&TickInput::default());
+        }
+        assert_eq!(w.day_result_seconds_left(), 0);
+    }
+
+    #[test]
+    fn order_accessors_follow_a_draw_and_a_serve() {
+        use game::chests::LevelSupply;
+        let scene = Scene::new();
+        let mut w = Walk::in_scene(&scene).unwrap_or_else(|_| panic!());
+        assert!(w.open_order_names().is_empty());
+        assert_eq!((w.orders_served(), w.orders_asked()), (0, 0));
+        // Gathering restocks at tick 0: stock every orderable item first.
+        let supply = |item: &str| LevelSupply {
+            item: item.into(),
+            count: 1,
+            chest: 0,
+        };
+        w.0.set_supplies(["raw_salmon", "raw_mackerel", "wheat"].map(supply).to_vec());
+        w.set_orders_on(true);
+        for _ in 0..2401 {
+            w.0.tick(&TickInput::default());
+        }
+        let open = w.open_order_names();
+        assert_eq!(open.len(), 3);
+        assert_eq!((w.orders_served(), w.orders_asked()), (0, 3));
+        assert!(w
+            .drain_events()
+            .iter()
+            .any(|e| e.starts_with("order_opened")));
+
+        // Carry an ordered item from the chest to the hatch.
+        let stand = |w: &mut Walk, cell: [i32; 3]| {
+            let dz = if scene.0.cells.contains(&[cell[0], cell[1] - 1, cell[2] - 1]) {
+                -1
+            } else {
+                1
+            };
+            let o = w.0.raft_offset(1.0);
+            w.0.teleport([
+                f64::from(cell[0]) + 0.5 + o[0],
+                f64::from(cell[1]) + o[1],
+                f64::from(cell[2] + dz) + 0.5 + o[2],
+            ]);
+            for _ in 0..20 {
+                w.0.tick(&TickInput::default());
+            }
+        };
+        let chest = w.0.chest_items()[0].0;
+        stand(&mut w, chest);
+        press_interact(&mut w, chest);
+        let mut sampler = InputSampler::new().unwrap_or_else(|_| panic!());
+        let slots = w.chest_open_slots();
+        let slot = slots.iter().position(|i| open.contains(i));
+        sampler.pick_chest_slot(slot.unwrap_or_else(|| panic!()) as u8);
+        w.tick(&sampler.drain());
+        let item = w.hands();
+        assert!(open.contains(&item));
+
+        let hatch_id = terrain::block_id("serving_hatch").unwrap_or_else(|| panic!());
+        let raft = &scene.0.raft;
+        let hatch = *scene
+            .0
+            .cells
+            .iter()
+            .find(|c| {
+                let i = raft.index(
+                    (c[0] - SEA_MIN) as u32,
+                    c[1] as u32,
+                    (c[2] - SEA_MIN) as u32,
+                );
+                raft.blocks[i] == hatch_id
+            })
+            .unwrap_or_else(|| panic!());
+        stand(&mut w, hatch);
+        w.drain_events();
+        press_interact(&mut w, hatch);
+        assert_eq!((w.orders_served(), w.orders_asked()), (1, 3));
+        assert_eq!(w.open_order_names().len(), 2);
+        assert!(w
+            .drain_events()
+            .contains(&format!("order_served order={0} item={0}", item)));
+    }
 }
 
 /// The sim's fixed-step clock (`game::clock`), shared by walking and flying.
@@ -1478,6 +1920,11 @@ impl MessageTemplates {
     #[wasm_bindgen(getter)]
     pub fn fade_ticks(&self) -> u32 {
         self.messages.fade_ticks
+    }
+    /// Ticks the selection outline stays on the last acted-on target.
+    #[wasm_bindgen(getter)]
+    pub fn outline_hold_ticks(&self) -> u32 {
+        self.messages.outline_hold_ticks
     }
     /// Label of the drop key (`data/input.toml`), e.g. `Q`.
     #[wasm_bindgen(getter)]

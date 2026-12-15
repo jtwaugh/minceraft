@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ALPHA, SCENES, sceneById, menuEntries } from '../scenes.js';
+import { ALPHA, SCENES, sceneById, menuEntries, playEnabled } from '../scenes.js';
 
 const testPlay = (entries) => entries.find((e) => e.key === 'testplay');
 
@@ -35,4 +35,27 @@ test('unknown scene id resolves to no scene and entries do not throw', () => {
   assert.equal(sceneById(null), undefined);
   assert.equal(sceneById('raft').id, 'raft');
   assert.doesNotThrow(() => menuEntries(true, false));
+});
+
+test('Play comes before Test play, alpha on and off', () => {
+  for (const [alpha, debug] of [[true, false], [false, true]]) {
+    const keys = menuEntries(alpha, debug).map((e) => e.key);
+    assert.deepEqual(keys, ['worldgen', 'play', 'testplay']);
+  }
+  assert.deepEqual(menuEntries(false, false).map((e) => e.key), ['worldgen', 'play']);
+});
+
+test('Play starts the raft scene with orders on; Test play keeps them off', () => {
+  const entries = menuEntries(true, false);
+  const play = entries.find((e) => e.key === 'play');
+  assert.equal(play.href, 'client/?scene=raft&play=1');
+  assert.ok(playEnabled(play.href.slice(play.href.indexOf('?'))));
+  for (const s of testPlay(entries).scenes) assert.equal(playEnabled(s.href.split('?')[1] ?? ''), false);
+});
+
+test('?play=1 turns orders on and nothing else does', () => {
+  assert.equal(playEnabled('?scene=raft&play=1'), true);
+  assert.equal(playEnabled('?scene=raft'), false);
+  assert.equal(playEnabled(''), false);
+  assert.equal(playEnabled('?play=0'), false);
 });

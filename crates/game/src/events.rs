@@ -64,9 +64,37 @@ pub enum GameEvent {
         chest: [i32; 3],
         slot: usize,
     },
+    /// An item was picked out of the open chest view into the hands. `chest`
+    /// is the chest's raft-local cell and `slot` the slot it left.
+    ItemTaken {
+        item: String,
+        chest: [i32; 3],
+        slot: usize,
+    },
     /// A gathering start put `items` (one name per item added) into the
     /// chest at raft-local cell `chest`.
     ChestRestocked { chest: [i32; 3], items: Vec<String> },
+    /// An order was drawn and opened. `order` is what was asked for (an
+    /// item name in Phase A); `anchorage` is the level id it belongs to.
+    OrderOpened { order: String, anchorage: String },
+    /// An open order was closed by handing over `item` at the hatch.
+    OrderServed { order: String, item: String },
+    /// A service ended and the day was tallied: `served` of `asked` orders.
+    /// Emitted once, on the first tick of the next gathering, with orders on.
+    DayEnded { served: u32, asked: u32 },
+    /// A knife press added work to the item on `station` (its block name);
+    /// `progress` is the work done so far.
+    StationWorked {
+        station: String,
+        item: String,
+        progress: u32,
+    },
+    /// The item on `station` became `to`.
+    ItemProcessed {
+        station: String,
+        from: String,
+        to: String,
+    },
     /// The hoe tilled the block at `position`. `from` and `to` are block
     /// names before and after.
     BlockTilled {
@@ -109,7 +137,7 @@ pub enum GameEvent {
     /// The reel window closed unpressed and the fish swam off.
     FishEscaped { player: String, species: String },
     /// An action the player tried was refused. `action` is `"swing"`,
-    /// `"till"`, `"plant"`, `"pick"`, `"forage"` or `"pickup"`.
+    /// `"till"`, `"plant"`, `"pick"`, `"forage"`, `"pickup"` or `"select"`.
     ActionRefused { action: String, reason: Reason },
 }
 
@@ -121,6 +149,10 @@ pub enum Reason {
     ToolsStowed,
     NothingHere,
     ChestFull,
+    /// Serving with no open order (or orders off).
+    NoOrders,
+    /// Serving an item nobody ordered.
+    NotOrdered,
 }
 
 impl Reason {
@@ -132,6 +164,8 @@ impl Reason {
             Reason::ToolsStowed => "tools_stowed",
             Reason::NothingHere => "nothing_here",
             Reason::ChestFull => "chest_full",
+            Reason::NoOrders => "no_orders",
+            Reason::NotOrdered => "not_ordered",
         }
     }
 }
@@ -148,6 +182,8 @@ mod tests {
             (Reason::ToolsStowed, "tools_stowed"),
             (Reason::NothingHere, "nothing_here"),
             (Reason::ChestFull, "chest_full"),
+            (Reason::NoOrders, "no_orders"),
+            (Reason::NotOrdered, "not_ordered"),
         ];
         for (r, n) in all {
             assert_eq!(r.name(), n);

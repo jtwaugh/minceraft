@@ -25,7 +25,7 @@ const axes = (head) => ['x', 'y', 'z'].map((a) => `${head}.${a}`);
 const CLASSES = {
   player: [
     'mode', 'locked', 'prompt', 'hint', 'target.kind', 'belt.selected', ...BELT_SLOTS.map((n) => `belt.slot.${n}`),
-    'hands', 'health', 'hearts.full', 'hearts.half', 'hearts.empty', 'hud.selected', 'hud.hands', 'hud.ready', 'hud.stowed', 'phase',
+    'hands', 'health', 'hearts.full', 'hearts.half', 'hearts.empty', 'hud.selected', 'hud.hands', 'hud.ready', 'hud.stowed', 'hud.message', 'hud.orders', 'hud.orders.count', 'hud.orders.served', 'hud.orders.asked', 'phase', 'result.visible', 'result.served', 'result.asked', 'result.seconds',
     // The last `layout` line's HUD geometry, which play.mjs already returns in player mode.
     'layout.scale', 'layout.problems', 'layout.belt.w', 'layout.belt.fraction', 'layout.belt.offcentre', 'layout.hud.height',
   ],
@@ -35,11 +35,12 @@ const CLASSES = {
     'console.lines', 'cheated', 'time', 'time.frozen', ...axes('sun'), 'daylight', 'ticks', 'alpha', 'yaw', 'pitch', ...axes('eye'),
     'moved', ...axes('moved'), 'lock_requests', 'rule.primary', 'rule.secondary', 'rule.last',
     'underwater', 'held', 'held.drawn', 'hud.pulse', 'hands.swing', 'hands.use', 'items', 'field.ground', 'field.crop', 'flower.block',
-    'planter.ground', 'planter.crop', 'events', 'events.foraged', 'particles', 'sim_tick', 'paused', 'sprinting', 'fov',
+    'planter.ground', 'planter.crop', 'events', 'events.foraged', 'events.entered_water', 'particles', 'sim_tick', 'paused', 'sprinting', 'fov',
     'animals', 'animals.dying', 'animals.hurt', 'bobber', 'bobber.near', 'fish', 'fish.near',
     'wind.dir.x', 'wind.dir.z', 'wind.strength', 'wind.sway', 'wind.readout',
     'layout.timer', 'layout.slotnumbers', 'layout.hands.label',
-    'station.count', 'station.item', 'driving', 'raft.heading', 'raft.x', 'raft.z', 'raft.moved',
+    'chest.open', 'chest.slot.1', 'chest.refused',
+    'station.count', 'station.item', 'station.progress', 'station.total', 'station.done', 'driving', 'raft.heading', 'raft.x', 'raft.z', 'raft.moved',
   ],
   diagnostic: ['regions.max_per_frame', 'chunks.max_per_tick', 'verts.max_per_frame', 'events.overbudget', 'render.faults'],
 };
@@ -65,6 +66,7 @@ export function playerObservation(session) {
       hands: r('hud.hands'),
       ready: r('hud.ready'),
       stowed: r('hud.stowed'),
+      message: r('hud.message'),
       timer: { phase: r('phase'), digits: digitNames(secondsLeft).map((d) => d.slice(-1)).join('') },
     },
     target,

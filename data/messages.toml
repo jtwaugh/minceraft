@@ -10,6 +10,9 @@
 # takes to fade out: about two seconds in all.
 hold_ticks = 30
 fade_ticks = 10
+# Sim ticks the selection outline stays on the last acted-on target after an
+# action, so the player sees what they acted on (design doc section 2).
+outline_hold_ticks = 6
 
 # Keyed by event name.
 [events]
@@ -26,3 +29,5 @@ hands_full = "Hands full: drop with {drop_key}"
 tools_stowed = "Tools stowed while carrying"
 nothing_here = "Nothing to do here"
 chest_full = "Chest full"
+no_orders = "No orders to serve"
+not_ordered = "Nobody ordered that"

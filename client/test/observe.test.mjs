@@ -20,7 +20,7 @@ function documentedPaths() {
 }
 
 test('every documented path is classified', () => {
-  const paths = documentedPaths().flatMap((p) => (p.includes('<1-5>') ? [1, 2, 3, 4, 5].map((n) => p.replace('<1-5>', n)) : [p]));
+  const paths = documentedPaths().flatMap((p) => (p.includes('<1-5>') ? [1, 2, 3, 4, 5].map((n) => p.replace('<1-5>', n)) : [p.replace('<n>', 1)]));
   assert.ok(paths.length > 40, `parsed ${paths.length} paths`);
   assert.deepEqual(paths.filter((p) => !(p in PATHS)), []);
 });
@@ -73,6 +73,20 @@ test('after steps: slot, aim and console show up', () => {
   assert.equal(playerObservation(s).mode, 'console');
   assert.deepEqual(Object.keys(playerObservation(s).console), ['text', 'last']);
   s.close();
+});
+
+test('the message line is a player path: in playerObservation, not in debugObservation', () => {
+  assert.equal(PATHS['hud.message'], 'player');
+  assert.equal(PATHS.events, 'debug');
+  const s = createSession(['walk', 'raft']);
+  try {
+    assert.equal(playerObservation(s).hud.message, '');
+    for (const line of ['click', 'lock', 'held tool:hoe', 'stand field', 'button down right', 'frame 50 x2', 'button up right', 'frame 50 x2']) {
+      assert.ok(s.exec(line).ok, line);
+    }
+    assert.equal(playerObservation(s).hud.message, 'Tilled soil');
+    assert.ok(!('hud.message' in debugObservation(s)));
+  } finally { s.close(); }
 });
 
 test('the work and render counters are diagnostic, and no other path moved class', () => {

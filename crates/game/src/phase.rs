@@ -62,6 +62,16 @@ impl PhaseClock {
         })
     }
 
+    /// Ticks since the phase at `tick` began.
+    pub fn elapsed(&self, tick: u64) -> u64 {
+        let offset = tick % (self.gathering_ticks + self.service_ticks);
+        if offset < self.gathering_ticks {
+            offset
+        } else {
+            offset - self.gathering_ticks
+        }
+    }
+
     /// The phase at `tick` and the whole seconds left in it (rounded up, so
     /// the last tick of a phase shows 1).
     pub fn at(&self, tick: u64) -> (Phase, u32) {

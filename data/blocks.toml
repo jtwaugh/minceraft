@@ -866,3 +866,13 @@ collision = "none"
 opacity = 0
 opaque_cube = false
 color = "#6a5cb0"
+
+# Serving hatch (first-service A): a station block on the raft.
+[[block]]
+id = 90
+name = "serving_hatch"
+fire = [0, 0]
+collision = "full"
+opacity = 255
+opaque_cube = true
+color = "#a9814a"

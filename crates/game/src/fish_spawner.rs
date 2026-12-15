@@ -24,7 +24,12 @@ pub struct FishSpawner {
     seed: u64,
     stock: u32,
     next_school: SchoolId,
+    /// Squid schools are numbered apart from fish, so fish ids never shift.
+    next_squid_school: SchoolId,
 }
+
+/// Mixed into the seed for the squid spawn RNG, so fish draws are unchanged.
+const SQUID_SEED: u64 = 0x2B7E_1516_28AE_D2A6;
 
 /// The sim RNG for the phase change at `tick`, so its draws depend only on
 /// the seed and the tick.
@@ -61,7 +66,14 @@ impl FishSpawner {
             bodies,
             seed,
             next_school: 0,
+            next_squid_school: SchoolId::MAX / 2,
         }
+    }
+
+    /// True for a body that is not a fish (squid): outside the stock and the
+    /// fish target count.
+    fn is_squid(&self, species: &str) -> bool {
+        self.bodies.get(species).is_some_and(|b| !b.hookable)
     }
 
     /// Fish left in today's stock.
@@ -99,11 +111,13 @@ impl FishSpawner {
         let far: Vec<_> = store
             .iter()
             .filter(|f| dist(f.pos, raft) > self.config.despawn_radius)
-            .map(|f| f.id)
+            .map(|f| (f.id, self.is_squid(&f.species)))
             .collect();
-        for id in far {
+        for (id, squid) in far {
             store.remove(id);
-            self.stock = (self.stock + 1).min(self.config.daily_stock);
+            if !squid {
+                self.stock = (self.stock + 1).min(self.config.daily_stock);
+            }
         }
         if !self.is_phase_change(tick) {
             return;
@@ -114,6 +128,7 @@ impl FishSpawner {
         let near = store
             .iter()
             .filter(|f| dist(f.pos, raft) <= self.config.target_radius)
+            .filter(|f| !self.is_squid(&f.species))
             .count() as u32;
         let mut need = self
             .config
@@ -125,9 +140,54 @@ impl FishSpawner {
             if need == 0 {
                 break;
             }
-            let spawned = self.school(&mut rng, raft, need, store, &mut column);
+            let spawned = self.school(&mut rng, raft, need, store, &mut column, None);
             need -= spawned;
             self.stock -= spawned;
+        }
+        self.squid_pass(tick, raft, store, &mut column);
+    }
+
+    /// Top squid within the target radius up to the water-creature cap, from
+    /// the shipped water list (SPEC 14). They don't touch the stock.
+    fn squid_pass(
+        &mut self,
+        tick: u64,
+        raft: [f64; 2],
+        store: &mut FishStore,
+        column: &mut impl FnMut(i32, i32) -> Option<FishColumn>,
+    ) {
+        let list = terrain::BIOME_INFO
+            .first()
+            .map_or(&[][..], |b| b.water_creatures);
+        let list: Vec<_> = list
+            .iter()
+            .filter(|(id, _)| self.is_squid(id))
+            .copied()
+            .collect();
+        let total: u32 = list.iter().map(|(_, w)| w).sum();
+        if total == 0 {
+            return;
+        }
+        let near = store
+            .iter()
+            .filter(|f| dist(f.pos, raft) <= self.config.target_radius)
+            .filter(|f| self.is_squid(&f.species))
+            .count() as u32;
+        let mut need = terrain::data::SPAWN_CAPS[2].saturating_sub(near);
+        let mut rng = spawn_rng(self.seed ^ SQUID_SEED, tick);
+        for _ in 0..MAX_TRIES {
+            if need == 0 {
+                break;
+            }
+            let mut roll = rng.range(0, total as i32 - 1) as u32;
+            let Some(&(species, _)) = list.iter().find(|(_, w)| {
+                let hit = roll < *w;
+                roll = roll.saturating_sub(*w);
+                hit
+            }) else {
+                break;
+            };
+            need -= self.school(&mut rng, raft, need, store, column, Some(species));
         }
     }
 
@@ -140,6 +200,7 @@ impl FishSpawner {
         max: u32,
         store: &mut FishStore,
         column: &mut impl FnMut(i32, i32) -> Option<FishColumn>,
+        squid: Option<&str>,
     ) -> u32 {
         let c = &self.config;
         let angle = f64::from(rng.angle());
@@ -149,7 +210,10 @@ impl FishSpawner {
         let Some(col) = column(x, z).filter(|col| Some(col.habitat) != self.frozen) else {
             return 0;
         };
-        let choices = self.fish.species_for(&col);
+        let choices = match squid {
+            Some(s) => vec![(s, 1)],
+            None => self.fish.species_for(&col),
+        };
         let total: u32 = choices.iter().map(|(_, w)| w).sum();
         if total == 0 {
             return 0;
@@ -166,21 +230,29 @@ impl FishSpawner {
             return 0;
         };
         let spec = self.fish.species.iter().find(|s| s.id == species);
+        let (dmin, dmax) = match (squid, body.depth) {
+            (Some(_), Some([a, b])) => (a, b),
+            _ => (
+                spec.and_then(|s| s.depth_min).map_or(0.0, f64::from),
+                spec.and_then(|s| s.depth_max).map_or(f64::MAX, f64::from),
+            ),
+        };
         // Blocks from the surface down to the bottom of the box.
-        let lo = (c.clearance + body.box_size[1])
-            .max(spec.and_then(|s| s.depth_min).map_or(0.0, f64::from))
-            .ceil();
-        let hi = (f64::from(col.depth) - c.clearance)
-            .min(spec.and_then(|s| s.depth_max).map_or(f64::MAX, f64::from))
-            .floor();
+        let lo = (c.clearance + body.box_size[1]).max(dmin).ceil();
+        let hi = (f64::from(col.depth) - c.clearance).min(dmax).floor();
         if lo > hi {
             return 0;
         }
         let depth = rng.range(lo as i32, hi as i32);
         let size = (rng.range(body.school[0] as i32, body.school[1] as i32) as u32).min(max);
         let half = body.box_size[0] / 2.0;
-        let school = self.next_school;
-        self.next_school += 1;
+        let counter = if squid.is_some() {
+            &mut self.next_squid_school
+        } else {
+            &mut self.next_school
+        };
+        let school = *counter;
+        *counter += 1;
         let mut spawned = 0;
         for _ in 0..size {
             // Anywhere in the column with the box inside it.
@@ -257,8 +329,54 @@ mod tests {
         open_sea(x, z)
     }
 
+    fn is_squid(f: &FishEntity) -> bool {
+        f.species == "squid"
+    }
+
+    /// Fish in the store, not squid.
+    fn fish_len(store: &FishStore) -> usize {
+        store.iter().filter(|f| !is_squid(f)).count()
+    }
+
     fn near(store: &FishStore, raft: [f64; 2], r: f64) -> u32 {
-        store.iter().filter(|f| dist(f.pos, raft) <= r).count() as u32
+        store
+            .iter()
+            .filter(|f| !is_squid(f) && dist(f.pos, raft) <= r)
+            .count() as u32
+    }
+
+    fn squid_near(store: &FishStore, raft: [f64; 2], r: f64) -> u32 {
+        store
+            .iter()
+            .filter(|f| is_squid(f) && dist(f.pos, raft) <= r)
+            .count() as u32
+    }
+
+    /// A squid is in an open water column that is not frozen, inside the
+    /// body's depth range.
+    fn assert_squid_placed(
+        f: &FishEntity,
+        mut columns: impl FnMut(i32, i32) -> Option<FishColumn>,
+    ) {
+        let (x, z) = (f.pos[0].floor() as i32, f.pos[2].floor() as i32);
+        let col = columns(x, z).unwrap_or_else(|| panic!("{f:?} not in water"));
+        assert_ne!(col.habitat, habitat("frozen"), "{f:?}");
+        let [lo, hi] = FishBodies::default_from_data()
+            .unwrap()
+            .get("squid")
+            .unwrap()
+            .depth
+            .unwrap();
+        let below = f64::from(SEA_LEVEL) - f.pos[1];
+        assert!((lo..=hi + f.box_size[1]).contains(&below), "{f:?}");
+        assert!(
+            f.pos[1] + f.box_size[1] <= f64::from(SEA_LEVEL) - 1.0,
+            "{f:?}"
+        );
+        assert!(
+            f.pos[1] >= f64::from(SEA_LEVEL) - f64::from(col.depth) + 1.0,
+            "{f:?}"
+        );
     }
 
     fn assert_placed(f: &FishEntity, mut columns: impl FnMut(i32, i32) -> Option<FishColumn>) {
@@ -289,6 +407,7 @@ mod tests {
             let before: Vec<_> = store.iter().map(|f| f.id).collect();
             sp.tick(tick, raft, &mut store, open_sea);
             let new = store.iter().filter(|f| !before.contains(&f.id)).count();
+            assert!(squid_near(&store, raft, c.target_radius) <= 5);
             if new > 0 {
                 assert!(sp.is_phase_change(tick), "spawned at {tick}");
                 spawn_ticks.push(tick);
@@ -296,7 +415,11 @@ mod tests {
             assert!(near(&store, raft, c.target_radius) <= c.target_count);
             assert!(store.iter().all(|f| dist(f.pos, raft) <= c.despawn_radius));
             if tick < DAY / 2 {
-                assert_eq!(sp.stock() + store.len() as u32, c.daily_stock, "{tick}");
+                assert_eq!(
+                    sp.stock() + fish_len(&store) as u32,
+                    c.daily_stock,
+                    "{tick}"
+                );
             }
             assert!(sp.stock() <= c.daily_stock);
         }
@@ -309,7 +432,7 @@ mod tests {
     fn tops_up_to_target_and_no_more() {
         let (mut sp, mut store) = spawner(3);
         sp.tick(0, [0.0, 0.0], &mut store, open_sea);
-        assert_eq!(store.len(), 12);
+        assert_eq!(fish_len(&store), 12);
         assert_eq!(sp.stock(), 12);
         let ring = store
             .iter()
@@ -318,7 +441,7 @@ mod tests {
         let first = store.iter().next().unwrap().id;
         store.remove(first);
         sp.tick(2400, [0.0, 0.0], &mut store, open_sea);
-        assert_eq!(store.len(), 12);
+        assert_eq!(fish_len(&store), 12);
         assert_eq!(sp.stock(), 11, "a caught fish stays out of the stock");
     }
 
@@ -328,13 +451,13 @@ mod tests {
             .replace("daily_stock = 24", "daily_stock = 5");
         let (mut sp, mut store) = spawner_with(FishSpawnConfig::parse(&text).unwrap(), 3);
         sp.tick(0, [0.0, 0.0], &mut store, open_sea);
-        assert_eq!((store.len(), sp.stock()), (5, 0));
+        assert_eq!((fish_len(&store), sp.stock()), (5, 0));
         sp.tick(1, [100.0, 0.0], &mut store, open_sea);
-        assert_eq!((store.len(), sp.stock()), (0, 5));
+        assert_eq!((fish_len(&store), sp.stock()), (0, 5));
         sp.tick(2400, [100.0, 0.0], &mut store, open_sea);
-        assert_eq!((store.len(), sp.stock()), (5, 0));
+        assert_eq!((fish_len(&store), sp.stock()), (5, 0));
         sp.tick(2401, [100.0, 0.0], &mut store, open_sea);
-        assert_eq!(store.len(), 5, "no spawns off a phase change");
+        assert_eq!(fish_len(&store), 5, "no spawns off a phase change");
     }
 
     #[test]
@@ -357,7 +480,11 @@ mod tests {
         sp.tick(4799, [0.0, 0.0], &mut store, open_sea);
         assert_eq!(sp.stock(), 0);
         sp.tick(4800, [0.0, 0.0], &mut store, open_sea);
-        assert_eq!(store.len(), 6, "1 left + a refilled stock of 5 spawned");
+        assert_eq!(
+            fish_len(&store),
+            6,
+            "1 left + a refilled stock of 5 spawned"
+        );
         assert_eq!(sp.stock(), 0);
     }
 
@@ -367,17 +494,21 @@ mod tests {
         for seed in 0..20 {
             let (mut sp, mut store) = spawner(seed);
             sp.tick(0, [0.5, 0.5], &mut store, patchy);
-            assert!(store.len() <= 12);
-            total += store.len();
+            assert!(fish_len(&store) <= 12);
+            total += fish_len(&store);
             for f in store.iter() {
-                assert_placed(f, patchy);
+                if is_squid(f) {
+                    assert_squid_placed(f, patchy);
+                } else {
+                    assert_placed(f, patchy);
+                }
             }
         }
         assert!(total > 100, "{total}");
         let (mut sp, mut store) = spawner(1);
         sp.tick(0, [0.5, 0.5], &mut store, ice);
         sp.tick(2400, [0.5, 0.5], &mut store, |_, _| None);
-        assert!(store.is_empty());
+        assert!(store.is_empty(), "no fish or squid in ice or on land");
         assert_eq!(sp.stock(), 24);
     }
 
@@ -421,12 +552,18 @@ mod tests {
         ]);
         let (mut ca, mut cb) = (FishColumns::default(), FishColumns::default());
         let mut checked = 0;
+        let mut squid = 0;
         for z in (48..=208).step_by(40) {
             for x in (48..=208).step_by(40) {
                 let raft = [f64::from(x) + 0.5, f64::from(z) + 0.5];
                 let fish = run(&a, &mut ca, raft, 11);
                 for f in &fish {
-                    assert_placed(f, |x, z| ca.column(&a, x, z));
+                    if is_squid(f) {
+                        assert_squid_placed(f, |x, z| ca.column(&a, x, z));
+                        squid += 1;
+                    } else {
+                        assert_placed(f, |x, z| ca.column(&a, x, z));
+                    }
                 }
                 assert_eq!(fish, run(&b, &mut cb, raft, 11), "raft at {raft:?}");
                 assert_eq!(fish, run(&a, &mut ca, raft, 11), "replay at {raft:?}");
@@ -434,5 +571,51 @@ mod tests {
             }
         }
         assert!(checked > 0, "no raft position had fish");
+        assert!(squid > 0, "no raft position had squid");
+    }
+
+    #[test]
+    fn squid_top_up_to_the_cap_apart_from_the_stock() {
+        let (mut sp, mut store) = spawner(3);
+        sp.tick(0, [0.0, 0.0], &mut store, open_sea);
+        let cap = terrain::data::SPAWN_CAPS[2];
+        assert_eq!(squid_near(&store, [0.0; 2], 1e9), cap);
+        assert_eq!(sp.stock(), 12, "squid don't draw from the stock");
+        let squid = store.iter().find(|f| is_squid(f)).unwrap().id;
+        store.remove(squid);
+        sp.tick(1, [0.0, 0.0], &mut store, open_sea);
+        assert_eq!(squid_near(&store, [0.0; 2], 1e9), cap - 1, "not mid-phase");
+        sp.tick(2400, [0.0, 0.0], &mut store, open_sea);
+        assert_eq!(squid_near(&store, [0.0; 2], 1e9), cap);
+    }
+
+    #[test]
+    fn far_squid_despawn_without_refilling_the_stock() {
+        let (mut sp, mut store) = spawner(3);
+        sp.tick(0, [0.0, 0.0], &mut store, open_sea);
+        let ids: Vec<_> = store.iter().filter(|f| is_squid(f)).map(|f| f.id).collect();
+        let stock = sp.stock();
+        let c = FishSpawnConfig::default_from_data().unwrap();
+        sp.tick(1, [c.despawn_radius * 3.0, 0.0], &mut store, open_sea);
+        assert!(ids.iter().all(|id| store.get(*id).is_none()));
+        assert_eq!(sp.stock(), (stock + 12).min(c.daily_stock));
+    }
+
+    #[test]
+    fn squid_replay_with_the_same_seed() {
+        let go = || {
+            let (mut sp, mut store) = spawner(9);
+            for tick in [0, 2400, 4800] {
+                sp.tick(tick, [5.5, 5.5], &mut store, patchy);
+            }
+            store
+                .iter()
+                .filter(|f| is_squid(f))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let a = go();
+        assert!(!a.is_empty());
+        assert_eq!(a, go());
     }
 }

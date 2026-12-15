@@ -1,5 +1,7 @@
 # The wind pin (docs/design/wind.md Phase B): `wind pin` fixes the vector the
 # per-frame wind state uses, `wind unpin` frees it, reduced motion stills sway.
+# The readout's E, S and T (docs/design/terrain-wind-shelter.md Phase B) are the
+# exposure, shelter and channel turn of the field at the eye, pinned or not.
 
 case pinned wind sets direction and readout, unpin frees it
 start walk raft
@@ -16,14 +18,14 @@ frame 50 x2
 expect console.last = wind pinned to (5, 0)
 expect wind.dir.x ~ 1
 expect wind.dir.z ~ 0
-expect wind.readout = wind E 5.0 b/s (gust 0.42) R 0.47 x0.76
+expect wind.readout = wind E 5.0 b/s (gust 0.42) R 0.47 x0.76 E 0.99 S 0.96 T +0.00
 press Backquote
 type wind unpin
 press Enter
 lock
 frame 50 x2
 expect console.last = wind free
-expect wind.readout != wind E 5.0 b/s (gust 0.42) R 0.47 x0.76
+expect wind.readout != wind E 5.0 b/s (gust 0.42) R 0.47 x0.76 E 0.99 S 0.96 T +0.00
 
 case reduced motion keeps the readout real but stops sway
 start walk raft
@@ -41,4 +43,11 @@ reduced on
 frame 50 x2
 expect wind.sway = 0
 expect wind.dir.z = 0
-expect wind.readout = wind S 5.0 b/s (gust 0.42) R 0.47 x0.76
+expect wind.readout = wind S 5.0 b/s (gust 0.42) R 0.47 x0.76 E 0.99 S 0.95 T +0.00
+
+case the readout shows the terrain factors at the start position
+start walk raft
+click
+lock
+frame 50 x2
+expect wind.readout = wind E 12.0 b/s (gust 1.00) R 0.47 x0.76 E 0.99 S 0.96 T +0.00

@@ -89,3 +89,13 @@ fn two_walkers_agree_on_the_world_hash() {
     assert_eq!(a.world_hash(), b.world_hash());
     assert!(count(&a, "raw_beef") > 0, "the supplies are stocked");
 }
+
+#[test]
+fn the_shipped_supplies_restock_without_loss_or_error() {
+    let mut w = walker();
+    run(&mut w, 1);
+    assert!(w.restock_lost().is_empty());
+    assert_eq!(count(&w, "rice_grains"), 8);
+    assert_eq!(count(&w, "nori"), 4);
+    assert_eq!(count(&w, "cucumber"), 4);
+}

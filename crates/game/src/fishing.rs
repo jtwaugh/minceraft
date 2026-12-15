@@ -196,11 +196,13 @@ impl Fishing {
     }
 }
 
-/// The fish whose centre is nearest `pos` and within `radius`; the lowest
-/// id wins a tie.
+/// The hookable fish whose centre is nearest `pos` and within `radius`; the
+/// lowest id wins a tie. Squid are never hookable.
 fn nearest_fish(fish: &FishWorld, pos: [f64; 3], radius: f64) -> Option<EntityId> {
+    let bodies = fish.store().bodies();
     fish.store()
         .iter()
+        .filter(|f| bodies.get(&f.species).is_some_and(|b| b.hookable))
         .map(|f| {
             let c = [f.pos[0], f.pos[1] + f.box_size[1] / 2.0, f.pos[2]];
             let d2: f64 = (0..3).map(|i| (c[i] - pos[i]).powi(2)).sum();
@@ -290,6 +292,24 @@ mod tests {
         dry: bool,
         ticks: u64,
     ) -> (Option<u64>, Vec<(u64, GameEvent)>, Vec<EntityId>, usize) {
+        run_in("mackerel", fish, w, dry, ticks)
+    }
+
+    fn run_species(
+        species: &str,
+        at: &[[f64; 3]],
+        ticks: u64,
+    ) -> (Option<u64>, Vec<(u64, GameEvent)>, Vec<EntityId>, usize) {
+        run_in(species, at, pen(), false, ticks)
+    }
+
+    fn run_in(
+        species: &str,
+        fish: &[[f64; 3]],
+        w: MemoryWorld,
+        dry: bool,
+        ticks: u64,
+    ) -> (Option<u64>, Vec<(u64, GameEvent)>, Vec<EntityId>, usize) {
         let mut w = w;
         if dry {
             w.set(0, 59, 0, Block::Stone);
@@ -297,7 +317,7 @@ mod tests {
         let mut world = FishWorld::default_from_data(1, 1 << 28).unwrap();
         let ids: Vec<_> = fish
             .iter()
-            .map(|p| world.spawn("mackerel", *p, 0.0).unwrap())
+            .map(|p| world.spawn(species, *p, 0.0).unwrap())
             .collect();
         let mut f = fishing();
         let mut ev = Vec::new();
@@ -358,6 +378,30 @@ mod tests {
         for id in [far, out] {
             assert!(world.store().get(id).unwrap().lure.is_none());
         }
+    }
+
+    #[test]
+    fn a_squid_alone_never_bites() {
+        let (_, bites, _, _) = run_species("squid", &[[0.5, 57.5, 0.5]], 600);
+        assert!(bites.is_empty());
+    }
+
+    #[test]
+    fn a_nearer_squid_does_not_stop_the_fish_being_lured() {
+        let w = pool(12, 50);
+        let mut world = FishWorld::default_from_data(1, 1 << 28).unwrap();
+        let squid = world.spawn("squid", [0.5, 57.5, 0.5], 0.0).unwrap();
+        let fish = world.spawn("mackerel", [3.0, 57.5, 0.5], 0.0).unwrap();
+        let mut f = fishing();
+        let mut ev = Vec::new();
+        f.cast([0.5, 62.0, 0.5], [0.0, -1.0, 0.0], &mut ev);
+        for _ in 0..80 {
+            f.tick(&w, true, [0.5, 62.0, 0.5], &mut ev);
+        }
+        f.bite = Bite::Waiting(1);
+        f.tick_bite(&w, &mut world, &mut ev);
+        assert_eq!(f.bite, Bite::Luring(fish));
+        assert!(world.store().get(squid).unwrap().lure.is_none());
     }
 
     #[test]

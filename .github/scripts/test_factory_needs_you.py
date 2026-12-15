@@ -140,6 +140,26 @@ class Test(unittest.TestCase):
         run(s)
         self.assertEqual(labelled(s), {"issue#3", "issue#4", "issue#20"})
 
+    def test_implementer_stopped_to_ask(self):
+        from factory_ready import MARKER
+        result = ("<!-- factory-result role=implementer issue=7 -->\n```json\n"
+                  '{"needs_maintainer": {"kind": "needs-you", "question": "q", "options": ["a"]}}\n```')
+        comments = [{"user": "github-actions[bot]", "body": f"{MARKER} start",
+                     "created_at": "2026-10-20T00:00:00Z"},
+                    {"user": "github-actions[bot]", "body": result,
+                     "created_at": "2026-10-20T01:00:00Z"}]
+        s = snap([ticket(7, comments=comments)], [])
+        run(s)
+        self.assertEqual(labelled(s), {"issue#7"})
+        queue = next(i for i in s.issues if i["title"] == QUEUE_TITLE)
+        self.assertIn("#7: The implementer stopped and asked you: see its report", queue["body"])
+        blocked = comments + [{"user": "github-actions[bot]", "body": "Blocked by #8",
+                               "created_at": "2026-10-20T01:00:01Z"}]
+        q = ticket(8, labels=["spec-question", "decision"], kind="decision")
+        s = snap([ticket(7, comments=blocked), q], [])
+        run(s)
+        self.assertEqual(labelled(s), {"issue#8"})  # the question, not the ticket
+
     def test_label_removed_once_it_can_move(self):
         s = snap([ticket(7, labels=["planned", "factory", LABEL])],
                  [pr(9, 7, "ready", labels=[LABEL])])

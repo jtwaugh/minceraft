@@ -8,7 +8,9 @@
 //! Tuned numbers were measured with `cargo run -p layout --release --example
 //! layout_stats` over seeds 1..=200 (see the PR for the distribution).
 
-use crate::{DensityTerm, Exclusion, Layout, Level, Structure, StructurePlacement, WorldConfig};
+use crate::{
+    DensityTerm, Exclusion, Layout, Level, LevelFile, Structure, StructurePlacement, WorldConfig,
+};
 use terrain::noise::mix64;
 use terrain::SEA_LEVEL;
 
@@ -74,6 +76,14 @@ fn raft_exclusion_radius() -> f64 {
         .map(|&(x, _, z, _)| (x as f64).hypot(z as f64))
         .fold(0.0, f64::max)
         + RAFT_EXCLUSION_MARGIN
+}
+
+/// Build the layout for a loaded level file; `[climate] sea_ice_band` sets
+/// `Layout::sea_ice_band` (absent table or key: the band is on).
+pub fn build_layout_from_file(file: &LevelFile) -> Layout {
+    let mut layout = build_layout(&file.world, &file.levels);
+    layout.sea_ice_band = file.climate.is_none_or(|c| c.sea_ice_band);
+    layout
 }
 
 /// Build the layout for `levels` under `world`.

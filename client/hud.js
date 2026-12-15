@@ -2,8 +2,8 @@
 // belt with the selected slot, the carried item, and health hearts. The model
 // is plain data that Node tests check; the DOM renderer is a thin mirror.
 //
-//   hudModel({ belt, health, maxHealth, phase, secondsLeft, pulse, message }) ->
-//     { crosshair, timer: { phase, secondsLeft }, slots: [{ name, selected, dim }], selected, hands, ready, stowed, pulse, hearts: { full, half, empty }, message: { text, alpha } }
+//   hudModel({ belt, health, maxHealth, phase, secondsLeft, pulse, message, orders }) ->
+//     { crosshair, timer: { phase, secondsLeft }, slots: [{ name, selected, dim }], selected, hands, ready, stowed, pulse, hearts: { full, half, empty }, message: { text, alpha }, orders: { open, served, asked } }
 //
 //   slotView(set, name, selected) -> { frame, icon }   frame is `slot` or `slot_selected`; icon is the item's texture name or null
 //   mountHud(document, set, parent) draws frames and icons from the parsed tileset at an integer scale (interfaceScale).
@@ -14,6 +14,7 @@
 // `message` is the message line's view (message.js); text '' and alpha 0 when nothing shows.
 // Dim slots draw their frame and icon at STOWED_ALPHA, so the selection frame reads as greyed too.
 // The ready tool is drawn in the hands frame at READY_ALPHA; a carried item is opaque.
+// `orders` is the open orders' item names, oldest first, with today's served and asked counts; the list shows as icons under the timer and nothing shows while it is empty (orders off, or all closed).
 // Health is in half-hearts, so 19 of 20 is nine full hearts and one half.
 
 import { hudLayout, PHASE_ICONS } from './hudlayout.js';
@@ -55,7 +56,7 @@ export function heartNames({ full, half, empty }) {
   return [...Array(full).fill('heart_full'), ...Array(half).fill('heart_half'), ...Array(empty).fill('heart_empty')];
 }
 
-export function hudModel({ belt, health, maxHealth, phase = 'gathering', secondsLeft = 0, pulse = 0, message = { text: '', alpha: 0 } }) {
+export function hudModel({ belt, health, maxHealth, phase = 'gathering', secondsLeft = 0, pulse = 0, message = { text: '', alpha: 0 }, orders = { open: [], served: 0, asked: 0 } }) {
   const hp = Math.max(0, Math.min(health, maxHealth));
   const full = Math.floor(hp / 2), half = hp % 2;
   return {
@@ -69,12 +70,13 @@ export function hudModel({ belt, health, maxHealth, phase = 'gathering', seconds
     pulse,
     hearts: { full, half, empty: Math.ceil(maxHealth / 2) - full - half },
     message,
+    orders: { open: [...orders.open], served: orders.served, asked: orders.asked },
   };
 }
 
 const CSS = `
 #hud { position: fixed; inset: 0; pointer-events: none; font: 12px/14px ui-monospace, monospace; color: #fff; }
-#hud > *, #hud-cross > *, #hud-timer > *, #hud-hands > *, #hud-message > *, #hud-hearts > *, #hud-belt-panel > *, #hud-belt > *, .slot, .slot > * { position: absolute; }
+#hud > *, #hud-cross > *, #hud-timer > *, #hud-hands > *, #hud-message > *, #hud-hearts > *, #hud-orders > *, #hud-belt-panel > *, #hud-belt > *, .slot, .slot > * { position: absolute; }
 #hud canvas { image-rendering: pixelated; }
 #hud-hands, #hud-message { text-shadow: 0 0 3px #000; }
 #hud span { white-space: nowrap; }
@@ -94,11 +96,11 @@ export function mountHud(document, set, parent = document.body, view = globalThi
   const root = document.createElement('div');
   root.id = 'hud';
   const make = (id) => Object.assign(document.createElement('div'), { id });
-  const cross = make('hud-cross'), timer = make('hud-timer'), hands = make('hud-hands'), message = make('hud-message');
+  const cross = make('hud-cross'), timer = make('hud-timer'), hands = make('hud-hands'), message = make('hud-message'), orders = make('hud-orders');
   const hearts = make('hud-hearts'), beltPanel = make('hud-belt-panel'), belt = make('hud-belt');
   const handsPanel = make('hud-hands-panel'), handsSlot = make('hud-hands-slot');
   handsSlot.className = 'slot';
-  root.append(cross, timer, hands, hearts, beltPanel, belt, handsPanel, handsSlot, message);
+  root.append(cross, timer, hands, hearts, beltPanel, belt, handsPanel, handsSlot, message, orders);
   parent.append(style, root);
   let last = '';
   return {
@@ -131,6 +133,10 @@ export function mountHud(document, set, parent = document.body, view = globalThi
         ...(t.phase ? [icon(PHASE_ICONS[m.timer.phase], t.phase, t.x, t.y)] : []),
         ...digitNames(m.timer.secondsLeft).map((n, i) => icon(n, t.digits[i], t.x, t.y)).filter(Boolean),
       );
+
+      const o = rects.orders;
+      place(orders, o);
+      orders.replaceChildren(...(o.w ? [drawPanel(set, o.w / scale, o.h / scale, scale, document), ...o.icons.map((r, i) => icon(m.orders.open[o.names[i]], r, o.x, o.y))] : []).filter(Boolean));
 
       const h = rects.hands;
       place(hands, h);

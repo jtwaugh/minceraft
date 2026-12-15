@@ -1,0 +1,46 @@
+# The message line as the player reads it (docs/design/action-feedback.md
+# Phase B): `hud.message` shows the latest result or refusal, then clears.
+# data/messages.toml holds it hold_ticks = 30 and fades it over fade_ticks = 10,
+# 40 sim ticks in all: 2 s, or 40 frames of 50 ms.
+
+case tilling shows its message, which clears after the hold and fade
+start walk raft
+click
+lock
+expect hud.message =
+held tool:hoe
+stand field
+button down right
+frame 50 x2
+button up right
+frame 50 x2
+expect field.ground != grass
+expect hud.message = Tilled soil
+# 30 ticks on: still inside hold plus fade
+frame 50 x30
+expect hud.message = Tilled soil
+# past 40 ticks
+frame 50 x12
+expect hud.message =
+
+case a refusal shows its reason, which clears after the hold and fade
+start walk raft
+click
+lock
+press Backquote
+type give item seeds
+press Enter
+frame 50 x2
+lock
+stand field
+expect hands = seeds
+button down left
+frame 50 x2
+button up left
+frame 50 x2
+expect event action_refused action=swing reason=tools_stowed
+expect hud.message = Tools stowed while carrying
+frame 50 x30
+expect hud.message = Tools stowed while carrying
+frame 50 x12
+expect hud.message =

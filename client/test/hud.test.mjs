@@ -259,3 +259,10 @@ test('the message element draws the text and takes its opacity from the model', 
   assert.equal(message().children.length, 0);
   assert.equal(message().style.opacity, 0);
 });
+
+test('hudModel lists open orders in order and drops one when served', () => {
+  const m = (open, served = 0) => hudModel({ belt, health: 20, maxHealth: 20, orders: { open, served, asked: 3 } }).orders;
+  assert.deepEqual(hudModel({ belt, health: 20, maxHealth: 20 }).orders, { open: [], served: 0, asked: 0 });
+  assert.deepEqual(m(['raw_salmon', 'wheat', 'raw_salmon']), { open: ['raw_salmon', 'wheat', 'raw_salmon'], served: 0, asked: 3 });
+  assert.deepEqual(m(['raw_salmon', 'raw_salmon'], 1), { open: ['raw_salmon', 'raw_salmon'], served: 1, asked: 3 });
+});

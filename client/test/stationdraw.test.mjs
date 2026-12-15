@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stationPose, stationDraws, readStations, mulMat4, STATION_ITEM_SIZE } from '../itemmodel.js';
+import { stationPose, stationDraws, readStations, readStationProgress, mulMat4, STATION_ITEM_SIZE } from '../itemmodel.js';
 import { raftMatrix } from '../raftmodel.js';
 
 const centre = (m) => [m[12], m[13], m[14]];
@@ -45,4 +45,15 @@ test('no stations, no instances; a removed item drops out next frame', () => {
   assert.equal(stationDraws(readStations(walk), IDENTITY).length, 1);
   cells = []; names = [];
   assert.equal(stationDraws(readStations(walk), IDENTITY).length, 0);
+});
+
+test('station progress is read as cell, count, total and done flag per station', () => {
+  const walk = {
+    station_progress: () => Int32Array.from([1, 4, 2, 2, 6, 0, 3, 4, 0, 6, 6, 1]),
+    station_progress_names: () => ['butcher_block', 'butcher_block'],
+  };
+  assert.deepEqual(readStationProgress(walk), [
+    { cell: [1, 4, 2], station: 'butcher_block', progress: 2, total: 6, done: false },
+    { cell: [3, 4, 0], station: 'butcher_block', progress: 6, total: 6, done: true },
+  ]);
 });

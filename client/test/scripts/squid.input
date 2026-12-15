@@ -1,0 +1,45 @@
+# Squid are not fish to the rod (docs/design/fish-and-fishing.md Phase E).
+# Same shore as rod.input: seed 12345 at 6.5 15.5, four blocks of water to the
+# east, the squid one cell below the feet two blocks east. 400 ticks is well
+# past the longest bite delay (160, data/fishing.toml).
+
+case a squid beside the bobber never bites and the rod catches nothing
+start walk stream at 6.5 15.5
+click
+lock
+frame 50 x40
+spawn fish squid -1
+held tool:fishing_rod
+face fish
+button down right
+frame 50
+button up right
+frame 50
+expect event line_cast
+until bobber = floating
+frame 50 x400
+expect bobber = floating
+expect no event fish_bite
+expect no event fish_caught
+expect hands = none
+expect fish = 1
+
+case a sword kill on a squid leaves raw_squid in the hands
+start walk stream at 6.5 15.5
+click
+lock
+frame 50 x40
+spawn fish squid -1
+expect fish = 1
+held tool:sword
+face fish
+frame 50 x2
+expect target.kind = entity
+expect rule.primary = attack
+button down left
+frame 50
+button up left
+frame 50 x2
+expect fish = 0
+expect hands = raw_squid
+expect event fish_caught method=sword

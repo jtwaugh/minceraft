@@ -18,14 +18,22 @@ export function sceneById(id) {
   return SCENES.find((s) => s.id === id);
 }
 
+/** True when the URL asks for orders on (?play=1, set by the Play menu entry). */
+export function playEnabled(search) {
+  return new URLSearchParams(search).get('play') === '1';
+}
+
 /**
- * Entries for the main menu list. World gen is always there; Test play (with
- * its scene picker) is there when `alpha` is on, or when `debug` is on.
+ * Entries for the main menu list. World gen and Play (the raft scene with
+ * orders on) are always there; Test play (with its scene picker, orders off)
+ * follows Play when `alpha` is on, or when `debug` is on.
  * Each entry is { key, name, href, scenes? }; the "alpha" label is part of
  * Test play's name while the flag is on.
  */
 export function menuEntries(alpha, debug) {
-  const entries = [{ key: 'worldgen', name: 'World gen', href: 'viewer/' }];
+  const entries = [{ key: 'worldgen', name: 'World gen', href: 'viewer/' },
+    { key: 'play', name: 'Play', href: 'client/?scene=raft&play=1' },
+  ];
   if (alpha || debug) {
     entries.push({
       key: 'testplay',

@@ -1,0 +1,21 @@
+# The result panel (docs/design/first-service.md Phase A, section 2 Result): it shows
+# when the day ends, for a few seconds, and the game is never paused meanwhile.
+
+case the result shows after the day ends and goes after its window
+start walk raft orders
+click
+lock
+frame 50 x2
+expect result.visible = false
+expect result.seconds = 0
+until result.visible = true
+expect result.asked = 3
+expect result.served = 0
+expect paused = false
+expect sim_tick > 4800
+frame 50 x2
+expect result.visible = true
+expect paused = false
+until result.visible = false
+expect result.seconds = 0
+expect paused = false

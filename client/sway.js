@@ -20,15 +20,30 @@ export const FIXED_WIND = { dir: [0.857493, 0.514496], strength: 1 };
 /** Share of the amplitude that remains at strength 0; strength 1 gives the whole amplitude. */
 export const SWAY_FLOOR = 0.1;
 
-/** [dx, dz] offset in blocks of a vertex at world (x, z) with weight 0..1 at wave `phase`, leaning along `wind.dir`. */
-export function swayOffset(weight, x, z, phase, wind, amplitude = SWAY_AMPLITUDE) {
-  const [dx, dz] = wind.dir;
-  const scale = SWAY_FLOOR + (1 - SWAY_FLOOR) * wind.strength;
+/**
+ * The [dir_x, dir_z, factor] cell of a windtexture.js grid (`{ data, origin, cellSize, width }`) holding
+ * world (x, z); cells outside the grid take the nearest edge cell, as the shader's clamp does.
+ */
+export function gridCell(grid, x, z) {
+  const at = (v, o) => Math.min(Math.max(Math.floor((v - o) / grid.cellSize), 0), grid.width - 1);
+  const i = 3 * (at(z, grid.origin[1]) * grid.width + at(x, grid.origin[0]));
+  return [grid.data[i], grid.data[i + 1], grid.data[i + 2]];
+}
+
+/**
+ * [dx, dz] offset in blocks of a vertex at world (x, z) with weight 0..1 at wave `phase`. Without `cell` it
+ * leans along `wind.dir` at `wind.strength`; with a `gridCell` it leans along the cell's direction at the
+ * frame strength times the cell's factor (capped at 1).
+ */
+export function swayOffset(weight, x, z, phase, wind, amplitude = SWAY_AMPLITUDE, cell = null) {
+  const [dx, dz] = cell ? [cell[0], cell[1]] : wind.dir;
+  const strength = cell ? Math.min(Math.max(wind.strength * cell[2], 0), 1) : wind.strength;
+  const scale = SWAY_FLOOR + (1 - SWAY_FLOOR) * strength;
   const a = amplitude * weight * scale * Math.sin(phase + (x * dx + z * dz) * SWAY_WAVE);
   return [a * dx, a * dz];
 }
 
 /** [dx, dz] trunk lean in blocks of a log vertex at world (x, z) with weight 0..1: the plant wave, smaller. */
-export function trunkLean(weight, x, z, phase, wind) {
-  return swayOffset(weight, x, z, phase, wind, TRUNK_SWAY_AMPLITUDE);
+export function trunkLean(weight, x, z, phase, wind, cell = null) {
+  return swayOffset(weight, x, z, phase, wind, TRUNK_SWAY_AMPLITUDE, cell);
 }

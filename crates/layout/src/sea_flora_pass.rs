@@ -1,6 +1,7 @@
 //! Sea flora placement (docs/design/sea-flora-and-shellfish.md sections 3
 //! and 4): a pass over the blocks `Layout::generate_layout_region` returns.
-//! Both `cluster` (shellfish) and `column` (kelp) entries are placed.
+//! `cluster` (shellfish), `cross` (one cell, placed like a cluster) and
+//! `column` (kelp) entries are placed.
 //!
 //! Choices made here:
 //! - A column is skipped when it is frozen or `deep_water`, within a
@@ -87,6 +88,19 @@ impl Layout {
         d: u32,
         decorate: bool,
     ) -> Region {
+        self.generate_with_flora(x0, z0, w, d, decorate, &SeaFlora::shipped())
+    }
+
+    /// [`Layout::generate_with_sea_flora`] with the entries `flora`.
+    pub(crate) fn generate_with_flora(
+        &self,
+        x0: i32,
+        z0: i32,
+        w: u32,
+        d: u32,
+        decorate: bool,
+        flora: &SeaFlora,
+    ) -> Region {
         let (pad, w2, d2) = (SHORE_PAD as i32, w + 2 * SHORE_PAD, d + 2 * SHORE_PAD);
         let padded = self.generate_region(x0 - pad, z0 - pad, w2, d2, false);
         let habitats = Habitats::shipped();
@@ -96,7 +110,7 @@ impl Layout {
         } else {
             crop(&padded, x0, z0, w, d)
         };
-        self.place_sea_flora(&mut region, &map, &SeaFlora::shipped(), &habitats);
+        self.place_sea_flora(&mut region, &map, flora, &habitats);
         region
     }
 

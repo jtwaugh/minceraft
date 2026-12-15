@@ -40,7 +40,8 @@ test('withSeed adds or replaces ?seed= and keeps other params', () => {
 });
 
 test('only Test play has a seed box', () => {
-  const [world, play] = menuModel(true, false);
+  const [world, orders, play] = menuModel(true, false);
   assert.equal(world.seedBox, false);
+  assert.equal(orders.seedBox, false);
   assert.equal(play.seedBox, true);
 });

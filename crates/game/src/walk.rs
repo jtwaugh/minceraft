@@ -9,6 +9,7 @@ use crate::chests::{
     refused_ticks_from_data, restock, shipped_supplies, slot_count_from_data, Chests, LevelSupply,
     Stocked, Supply,
 };
+use crate::clock::TICKS_PER_SECOND;
 use crate::collision::{block_selection_boxes_in, Aabb, CollisionWorld, RegionWorld};
 use crate::commands::{run_line, GameState, Registry};
 use crate::crops::Crops;
@@ -30,12 +31,17 @@ use crate::interactions::{
 };
 use crate::item_entities::{ItemEntityConfig, ItemStore};
 use crate::items::{ItemInstance, Items, PlayerState};
+use crate::orders::DayResult;
+use crate::orders::Orders;
+use crate::orders_config::OrdersConfig;
 use crate::phase::{Phase, PhaseClock};
 use crate::physics::{PhysicsError, PlayerPhysics};
 use crate::pick::{pick_crop, pick_flower};
 use crate::plant::{crop_for_item, plant};
 use crate::player::Player;
+use crate::process::Processing;
 use crate::raft::{Drive, Raft, RaftWorld, Swell};
+use crate::recipes::{Mode, Recipes};
 use crate::replay::Fnv;
 use crate::rng::Rng;
 use crate::scene::RaftScene;
@@ -168,6 +174,9 @@ const TILL_SEED: u64 = 2;
 const HARVEST_SEED: u64 = 3;
 const SPAWN_SEED: u64 = 4;
 const GROWTH_SEED: u64 = 5;
+const ORDER_SEED: u64 = 6;
+/// The anchorage orders belong to until the sim knows more than the shipped level.
+pub const ANCHORAGE: &str = "v0";
 
 /// A raft under the scripted swell, and the swell's clock.
 struct Floating {
@@ -181,6 +190,17 @@ struct Floating {
     prev_heading: f64,
     /// Block ids of the raft's rest-pose cells, so stations can be named.
     blocks: HashMap<[i32; 3], u8>,
+}
+
+/// A station's progress for the client: `progress` of `total` (knife presses
+/// or sim ticks), and whether the item on it is a finished result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StationProgress {
+    pub cell: [i32; 3],
+    pub station: String,
+    pub progress: u32,
+    pub total: u32,
+    pub done: bool,
 }
 
 /// The player plus the eye positions of the last two ticks.
@@ -211,6 +231,12 @@ pub struct Walker {
     harvest_rng: Rng,
     /// Scatter for the `spawn` command.
     spawn_rng: Rng,
+    /// Draws the orders at each service start; never shared with `spawn_rng`.
+    order_rng: Rng,
+    orders: Orders,
+    orders_config: OrdersConfig,
+    /// Whether service starts draw orders (off keeps existing scenes as they are).
+    orders_on: bool,
     /// Yaw of the last ticked input, so commands can place things ahead.
     look_yaw: f32,
     /// Pitch of the last ticked input.
@@ -246,10 +272,14 @@ pub struct Walker {
     aliases: Aliases,
     /// Items sitting on raft stations, keyed by raft-local cell.
     stations: Stations,
+    /// Knife work done on the items on stations.
+    processing: Processing,
     /// Items in raft chests, keyed by raft-local cell.
     chests: Chests,
     /// The tick before which a full chest's refusal still shows.
     chest_refused_until: u64,
+    /// The raft-local cell of the chest whose slot view is open.
+    open_chest: Option<[i32; 3]>,
     /// The level's supplies, restocked into the chests at each gathering start.
     supplies: Vec<LevelSupply>,
     /// What the last restock could not fit.
@@ -302,6 +332,11 @@ impl Walker {
             crops: Crops::default_crops(),
             harvest_rng: Rng::new(HARVEST_SEED),
             spawn_rng: Rng::new(SPAWN_SEED),
+            order_rng: Rng::new(ORDER_SEED),
+            orders: Orders::new(),
+            orders_config: OrdersConfig::default_orders()
+                .map_err(|e| PhysicsError::Invalid(e.to_string()))?,
+            orders_on: false,
             look_yaw: 0.0,
             look_pitch: 0.0,
             events: Vec::new(),
@@ -330,8 +365,10 @@ impl Walker {
                 aliases: Vec::new(),
             },
             stations: Stations::new(),
+            processing: Processing::new(),
             chests: Chests::new(slot_count_from_data().expect("shipped chests.toml")),
             chest_refused_until: 0,
+            open_chest: None,
             // The v0 level lists staples `data/items.toml` does not define yet
             // (cooking-stations.md Phase A); until it does, stock what exists.
             supplies: shipped_supplies()
@@ -455,6 +492,9 @@ impl Walker {
             None => h.u64(0),
         }
         h.u64(u64::from(self.cheated));
+        if self.orders_on {
+            h.u64(self.orders.state_hash());
+        }
         let p = &self.player;
         h.f64s(&p.pos);
         h.f64s(&p.vel);
@@ -513,6 +553,12 @@ impl Walker {
             }
             h.str(&item.item);
         }
+        for (cell, done) in self.processing.iter() {
+            for c in cell {
+                h.u64(i64::from(c) as u64);
+            }
+            h.u64(u64::from(done));
+        }
         for (cell, slots) in self.chests.iter() {
             for c in cell {
                 h.u64(i64::from(c) as u64);
@@ -536,6 +582,49 @@ impl Walker {
             .collect()
     }
 
+    /// The block name at raft-local `cell`, from the raft's own blocks when
+    /// it floats.
+    fn station_block(&self, cell: [i32; 3]) -> &'static str {
+        let block = match self.floating.as_ref().and_then(|f| f.blocks.get(&cell)) {
+            Some(&id) => Block::from_u8(id),
+            None => self.world.block_at(cell[0], cell[1], cell[2]),
+        };
+        block.info().name
+    }
+
+    /// Progress of the stations with work or cooking underway, or a finished
+    /// result on them, in the order of [`Walker::station_items`]
+    /// (cooking-stations.md section 4.4).
+    pub fn station_progress(&self) -> Vec<StationProgress> {
+        let recipes = Recipes::shipped();
+        let mut out = Vec::new();
+        for (cell, item) in self.stations.iter() {
+            let station = self.station_block(cell);
+            let (progress, total, done) =
+                match self
+                    .processing
+                    .progress(&self.stations, cell, station, recipes)
+                {
+                    Some((p, t)) => (p, t, false),
+                    None => match recipes.produced(station, &item.item) {
+                        Some(r) => {
+                            let (Mode::Work(t) | Mode::Timed(t)) = r.mode;
+                            (t, t, true)
+                        }
+                        None => continue,
+                    },
+                };
+            out.push(StationProgress {
+                cell,
+                station: station.to_string(),
+                progress,
+                total,
+                done,
+            });
+        }
+        out
+    }
+
     /// The items in raft chests as `(raft-local cell, item name)`, one per
     /// occupied slot, sorted by cell then slot.
     pub fn chest_items(&self) -> Vec<([i32; 3], String)> {
@@ -549,6 +638,34 @@ impl Walker {
     /// (`refused_ticks` in `data/chests.toml`), for the client's shake.
     pub fn chest_refused(&self) -> bool {
         self.sim_tick < self.chest_refused_until
+    }
+
+    /// The raft-local cell of the chest whose slot view is open, if any.
+    /// The sim keeps ticking while it is open.
+    pub fn open_chest(&self) -> Option<[i32; 3]> {
+        self.open_chest
+    }
+
+    /// The item name in each slot of the open chest, in slot order, `None`
+    /// for an empty slot; empty when no chest is open.
+    pub fn open_chest_slots(&self) -> Vec<Option<String>> {
+        let Some(cell) = self.open_chest else {
+            return Vec::new();
+        };
+        let n = slot_count_from_data().expect("shipped chests.toml");
+        let slots = self.chests.slots(cell);
+        (0..n)
+            .map(|i| {
+                slots
+                    .get(i)
+                    .and_then(|s| s.as_ref().map(|s| s.item.clone()))
+            })
+            .collect()
+    }
+
+    /// Close the open chest view.
+    pub fn close_chest(&mut self) {
+        self.open_chest = None;
     }
 
     /// Replace the level's supplies (the shipped v0 level's by default).
@@ -604,6 +721,68 @@ impl Walker {
             }
         }
         self.restock_lost = r.lost;
+    }
+
+    /// Turn orders on or off; while on, each service start draws them.
+    pub fn set_orders_on(&mut self, on: bool) {
+        self.orders_on = on;
+    }
+
+    /// The open orders and the day's tally.
+    pub fn orders(&self) -> &Orders {
+        &self.orders
+    }
+
+    /// The last day's result and the whole seconds it still shows: while
+    /// orders are on and fewer than `result_seconds` seconds of the gathering
+    /// phase have passed. None before the first day ends.
+    pub fn day_result(&self) -> Option<(DayResult, u32)> {
+        let result = self.orders.last_result().filter(|_| self.orders_on)?;
+        if self.phases.at(self.sim_tick).0 != Phase::Gathering {
+            return None;
+        }
+        let shown = u64::from(self.orders_config.result_seconds) * u64::from(TICKS_PER_SECOND);
+        let left = shown
+            .checked_sub(self.phases.elapsed(self.sim_tick))
+            .filter(|l| *l > 0)?;
+        Some((result, left.div_ceil(u64::from(TICKS_PER_SECOND)) as u32))
+    }
+
+    /// Draw the configured number of orders when tick `tick` is the first of
+    /// a service phase, and report each as opened.
+    fn open_orders(&mut self, tick: u64) {
+        let starts = self.phases.at(tick).0 == Phase::Service
+            && (tick == 0 || self.phases.at(tick - 1).0 != Phase::Service);
+        if !(self.orders_on && starts) {
+            return;
+        }
+        let n = self.orders_config.count;
+        let drawn = self
+            .orders
+            .draw(ANCHORAGE, &self.orders_config, n, &mut self.order_rng);
+        for o in drawn {
+            self.events.push(GameEvent::OrderOpened {
+                order: o.item,
+                anchorage: ANCHORAGE.to_string(),
+            });
+        }
+    }
+
+    /// End the day when tick `tick` is the first of a gathering phase after
+    /// a service: drop the open orders and report the tally. The next
+    /// service start draws afresh.
+    fn end_day(&mut self, tick: u64) {
+        let ends = self.phases.at(tick).0 == Phase::Gathering
+            && tick > 0
+            && self.phases.at(tick - 1).0 == Phase::Service;
+        if !(self.orders_on && ends) {
+            return;
+        }
+        let r = self.orders.end_day();
+        self.events.push(GameEvent::DayEnded {
+            served: r.served,
+            asked: r.asked,
+        });
     }
 
     /// Whether a cheat command has run this session.
@@ -899,6 +1078,8 @@ impl Walker {
                 interact: false,
                 drop: false,
                 tool_slot: None,
+                chest_slot: None,
+                chest_close: false,
                 ..*input
             };
             &silenced
@@ -909,6 +1090,9 @@ impl Walker {
         self.look_yaw = input.yaw;
         self.look_pitch = input.pitch;
         self.restock_chests(self.sim_tick);
+        self.open_orders(self.sim_tick);
+        self.end_day(self.sim_tick);
+        self.advance_griddles();
         self.sim_tick += 1;
         if self.day_frozen {
             let d = self.day.day_ticks();
@@ -923,7 +1107,12 @@ impl Walker {
         let before = self.movement_state();
         if let Some(slot) = input.tool_slot {
             self.state.select(slot);
+            // The selection still moves, but the tool stays stowed.
+            if self.state.hands.is_some() {
+                self.refuse("select", Reason::HandsFull);
+            }
         }
+        self.use_chest_view(input);
         let hands_were_empty = self.state.hands.is_none();
         let rod_in_hand = self.held() == HeldThing::Tool("fishing_rod".into());
         match &mut self.floating {
@@ -1168,6 +1357,11 @@ impl Walker {
     /// Set what is left of today's fish stock (for tests and tools).
     pub fn set_fish_stock(&mut self, stock: u32) {
         self.fish.set_stock(stock);
+    }
+
+    /// What is left of today's fish stock.
+    pub fn fish_stock(&self) -> u32 {
+        self.fish.stock()
     }
 
     pub fn fish(&self) -> &FishStore {
@@ -1551,11 +1745,72 @@ impl Walker {
         if let (true, Target::Block { pos, .. }) = (input.interact && on_raft, ctx.target) {
             self.station_press(pos, &ctx);
         }
+        if let (true, Target::Block { pos, .. }) = (ran.contains(&ActionKind::Work), ctx.target) {
+            self.knife_work(pos, ctx.facts.block.as_deref());
+        }
         self.facts = ctx.facts;
         if input.secondary {
             self.pick_up();
         } else if input.drop {
             self.drop_carried(input);
+        }
+    }
+
+    /// One sim tick of timed progress on every griddle holding an item with
+    /// a timed recipe (cooking-stations.md section 4.3).
+    fn advance_griddles(&mut self) {
+        let cells: Vec<[i32; 3]> = self.stations.iter().map(|(c, _)| c).collect();
+        for cell in cells {
+            if self.station_block(cell) != "griddle" {
+                continue;
+            }
+            let from = self.stations.get(cell).map(|i| i.item.clone());
+            let Some(step) =
+                self.processing
+                    .advance(&mut self.stations, cell, "griddle", Recipes::shipped())
+            else {
+                continue;
+            };
+            if step.complete {
+                let to = self.stations.get(cell).expect("replaced").item.clone();
+                self.events.push(GameEvent::ItemProcessed {
+                    station: "griddle".to_string(),
+                    from: from.expect("a recipe matched"),
+                    to,
+                });
+            }
+        }
+    }
+
+    /// A knife press on the raft block `station` at world cell `pos`: one
+    /// work unit on the item there, if it has a work recipe.
+    fn knife_work(&mut self, pos: [i32; 3], station: Option<&str>) {
+        let (Some(station), Some(cell)) = (
+            station,
+            self.floating.as_ref().and_then(|f| f.raft.cell_at(pos)),
+        ) else {
+            return;
+        };
+        let from = self.stations.get(cell).map(|i| i.item.clone());
+        let Some(step) =
+            self.processing
+                .press(&mut self.stations, cell, station, Recipes::shipped())
+        else {
+            return;
+        };
+        let item = from.expect("a recipe matched");
+        self.events.push(GameEvent::StationWorked {
+            station: station.to_string(),
+            item: item.clone(),
+            progress: step.done,
+        });
+        if step.complete {
+            let to = self.stations.get(cell).expect("replaced").item.clone();
+            self.events.push(GameEvent::ItemProcessed {
+                station: station.to_string(),
+                from: item,
+                to,
+            });
         }
     }
 
@@ -1608,6 +1863,8 @@ impl Walker {
                     }
                 }
             }
+            ActionKind::Serve => self.serve_at_hatch(),
+            ActionKind::Open => self.open_chest = Some(cell),
             ActionKind::Take => {
                 if let Some(item) = self.stations.take(cell) {
                     self.events.push(GameEvent::ItemPickedUp {
@@ -1618,6 +1875,50 @@ impl Walker {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Hand the carried item over: it closes the first open order for it, or
+    /// is kept and refused with a reason.
+    fn serve_at_hatch(&mut self) {
+        let Some(carried) = self.state.hands.as_ref().map(|i| i.item.clone()) else {
+            return;
+        };
+        let any_open = self.orders_on && !self.orders.open(ANCHORAGE).is_empty();
+        if !any_open {
+            self.refuse("serve", Reason::NoOrders);
+        } else if self.orders.serve(ANCHORAGE, &carried) {
+            self.state.hands = None;
+            self.events.push(GameEvent::OrderServed {
+                order: carried.clone(),
+                item: carried,
+            });
+        } else {
+            self.refuse("serve", Reason::NotOrdered);
+        }
+    }
+
+    /// A pick in the open chest view moves an occupied slot's item into empty
+    /// hands and closes the view; an empty or out-of-range slot does nothing.
+    /// `chest_close` closes the view without taking.
+    fn use_chest_view(&mut self, input: &TickInput) {
+        let Some(cell) = self.open_chest else {
+            return;
+        };
+        if let (Some(slot), None) = (input.chest_slot, &self.state.hands) {
+            let slot = usize::from(slot);
+            if let Some(item) = self.chests.take_slot(cell, slot) {
+                self.events.push(GameEvent::ItemTaken {
+                    item: item.item.clone(),
+                    chest: cell,
+                    slot,
+                });
+                self.state.hands = Some(item);
+                self.open_chest = None;
+            }
+        }
+        if input.chest_close {
+            self.open_chest = None;
         }
     }
 
@@ -2338,6 +2639,41 @@ mod tests {
             vec![("pickup".to_string(), Reason::HandsFull)]
         );
         assert!(w.items().get(id).is_some());
+    }
+
+    #[test]
+    fn belt_key_while_carrying_selects_and_is_refused_once() {
+        let mut w = settled();
+        w.state.hands = Some(seeds());
+        w.drain_events();
+        w.tick(&slot(2));
+        assert_eq!(w.player_state().selected, 2);
+        assert_eq!(
+            refusals(&mut w),
+            vec![("select".to_string(), Reason::HandsFull)]
+        );
+    }
+
+    #[test]
+    fn belt_key_with_empty_hands_is_not_refused() {
+        let mut w = settled();
+        w.drain_events();
+        w.tick(&slot(2));
+        assert_eq!(w.player_state().selected, 2);
+        assert_eq!(refusals(&mut w), vec![]);
+    }
+
+    #[test]
+    fn belt_key_refusal_replays_identically() {
+        let run = || {
+            let mut w = settled();
+            w.state.hands = Some(seeds());
+            w.drain_events();
+            w.tick(&slot(2));
+            w.tick(&slot(1));
+            (w.drain_events(), w.world_hash())
+        };
+        assert_eq!(run(), run());
     }
 
     fn facing_loose_sword() -> (Walker, crate::targeting::EntityId) {
@@ -4416,11 +4752,12 @@ mod tests {
                 let before = w.movement_state();
                 w.tick(input);
                 Walker::emit_movement(&mut want, before, w.movement_state());
-                got.extend(
-                    w.drain_events()
-                        .into_iter()
-                        .filter(|e| !matches!(e, GameEvent::Landed { .. })),
-                );
+                got.extend(w.drain_events().into_iter().filter(|e| {
+                    !matches!(
+                        e,
+                        GameEvent::Landed { .. } | GameEvent::ChestRestocked { .. }
+                    )
+                }));
                 if stop_grounded && w.player().on_ground {
                     break;
                 }
@@ -5096,5 +5433,238 @@ mod tests {
         assert_eq!(seen[0], seen[1]);
         assert_eq!(seen[0], seen[2]);
         assert_eq!(reasons(seen[0].1.clone()).len(), 4);
+    }
+    /// Tick through the service start (tick 2400), collecting the orders
+    /// opened and the tick each opened on.
+    fn opened_by_tick(w: &mut Walker, ticks: u64) -> Vec<(u64, String)> {
+        let mut out = Vec::new();
+        for _ in 0..ticks {
+            let t = w.sim_tick;
+            w.tick(&TickInput::default());
+            for e in w.drain_events() {
+                if let GameEvent::OrderOpened { order, anchorage } = e {
+                    assert_eq!(anchorage, "v0");
+                    out.push((t, order));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn orders_open_only_on_the_service_start_tick() {
+        let mut w = settled();
+        w.set_orders_on(true);
+        let left = 4700 - w.sim_tick;
+        let opened = opened_by_tick(&mut w, left);
+        assert_eq!(opened.len(), 3);
+        assert!(opened.iter().all(|(t, _)| *t == 2400));
+        assert_eq!(w.orders().open("v0").len(), 3);
+        assert_eq!(w.orders().asked(), 3);
+    }
+
+    #[test]
+    fn the_day_ends_once_at_the_gathering_edge_and_the_next_draws_afresh() {
+        let run = || {
+            let mut w = settled();
+            w.set_orders_on(true);
+            let mut ended = Vec::new();
+            for _ in w.sim_tick..4800 {
+                w.tick(&TickInput::default());
+                assert!(w
+                    .drain_events()
+                    .iter()
+                    .all(|e| !matches!(e, GameEvent::DayEnded { .. })));
+            }
+            assert_eq!(w.orders().open("v0").len(), 3);
+            w.tick(&TickInput::default());
+            ended.extend(w.drain_events());
+            assert!(w.orders().open("v0").is_empty());
+            assert_eq!((w.orders().served(), w.orders().asked()), (0, 0));
+            ended.extend(opened_by_tick(&mut w, 2600).iter().map(|(t, o)| {
+                GameEvent::OrderOpened {
+                    order: o.clone(),
+                    anchorage: t.to_string(),
+                }
+            }));
+            assert_eq!(w.orders().asked(), 3);
+            ended
+        };
+        let ev = run();
+        assert_eq!(
+            ev[0],
+            GameEvent::DayEnded {
+                served: 0,
+                asked: 3
+            }
+        );
+        assert_eq!(
+            ev.iter()
+                .filter(|e| matches!(e, GameEvent::DayEnded { .. }))
+                .count(),
+            1
+        );
+        assert_eq!(ev.len(), 4);
+        assert_eq!(ev, run());
+    }
+
+    #[test]
+    fn orders_off_emits_no_day_end() {
+        let mut w = settled();
+        for _ in w.sim_tick..4900 {
+            w.tick(&TickInput::default());
+            assert!(w.drain_events().is_empty());
+        }
+    }
+
+    #[test]
+    fn orders_off_changes_nothing() {
+        let (mut off, mut plain) = (settled(), settled());
+        off.set_orders_on(false);
+        assert!(opened_by_tick(&mut off, 2500).is_empty());
+        opened_by_tick(&mut plain, 2500);
+        assert_eq!(off.world_hash(), plain.world_hash());
+        assert_eq!(off.orders().asked(), 0);
+    }
+
+    #[test]
+    fn same_seed_gives_the_same_orders_and_hash_tracks_them() {
+        let run = || {
+            let mut w = settled();
+            w.set_orders_on(true);
+            let o = opened_by_tick(&mut w, 2500);
+            (o, w.world_hash())
+        };
+        assert_eq!(run(), run());
+        let mut early = settled();
+        early.set_orders_on(true);
+        opened_by_tick(&mut early, 2000);
+        let mut late = settled();
+        late.set_orders_on(true);
+        opened_by_tick(&mut late, 2500);
+        assert_ne!(early.world_hash(), late.world_hash());
+    }
+
+    #[test]
+    fn drawing_orders_leaves_the_spawn_stream_alone() {
+        let next = |on: bool| {
+            let mut w = settled();
+            w.set_orders_on(on);
+            opened_by_tick(&mut w, 2500);
+            let r = w.spawn_rng_mut();
+            (r.range(0, 1000), r.range(0, 1000))
+        };
+        assert_eq!(next(true), next(false));
+    }
+
+    fn griddle_walker(block: Block) -> (Walker, [i32; 3]) {
+        let mut w = Walker::in_raft_scene(crate::scene::raft_scene()).unwrap();
+        let cell = [0, 0, 0];
+        w.set_block(0, 0, 0, block);
+        (w, cell)
+    }
+
+    fn put_item(w: &mut Walker, cell: [i32; 3], item: &str) {
+        w.stations
+            .put_down(cell, ItemInstance { item: item.into() })
+            .unwrap();
+    }
+
+    #[test]
+    fn station_progress_reports_work_and_the_finished_result() {
+        let (mut w, cell) = griddle_walker(Block::ButcherBlock);
+        assert!(w.station_progress().is_empty());
+        put_item(&mut w, cell, "raw_salmon");
+        assert!(w.station_progress().is_empty());
+        let p = |progress, done| StationProgress {
+            cell,
+            station: "butcher_block".into(),
+            progress,
+            total: 3,
+            done,
+        };
+        for n in 1..3 {
+            w.processing
+                .press(&mut w.stations, cell, "butcher_block", Recipes::shipped());
+            assert_eq!(w.station_progress(), vec![p(n, false)]);
+        }
+        w.processing
+            .press(&mut w.stations, cell, "butcher_block", Recipes::shipped());
+        assert_eq!(w.station_progress(), vec![p(3, true)]);
+    }
+
+    #[test]
+    fn timed_progress_counts_ticks() {
+        let (mut w, cell) = griddle_walker(Block::Griddle);
+        put_item(&mut w, cell, "rice_grains");
+        for _ in 0..5 {
+            w.tick(&TickInput::default());
+        }
+        let got = w.station_progress();
+        assert_eq!(
+            (got[0].progress, got[0].total, got[0].done),
+            (5, 200, false)
+        );
+    }
+
+    #[test]
+    fn rice_cooks_on_exactly_the_data_th_tick_and_stays() {
+        let crate::recipes::Mode::Timed(ticks) = Recipes::shipped()
+            .lookup("griddle", "rice_grains")
+            .unwrap()
+            .mode
+        else {
+            panic!("timed recipe");
+        };
+        let (mut w, cell) = griddle_walker(Block::Griddle);
+        put_item(&mut w, cell, "rice_grains");
+        for n in 1..=ticks + 20 {
+            w.tick(&TickInput::default());
+            let events = w.drain_events();
+            let item = &w.stations.get(cell).unwrap().item;
+            let processed = events
+                .iter()
+                .filter(|e| matches!(e, GameEvent::ItemProcessed { .. }))
+                .count();
+            if n < ticks {
+                assert_eq!((item.as_str(), processed), ("rice_grains", 0), "tick {n}");
+            } else {
+                assert_eq!(item, "cooked_rice", "tick {n}");
+                assert_eq!(processed, usize::from(n == ticks), "tick {n}");
+            }
+        }
+    }
+
+    #[test]
+    fn untimed_items_and_other_stations_never_advance() {
+        let (mut w, cell) = griddle_walker(Block::Griddle);
+        put_item(&mut w, cell, "raw_salmon");
+        let (mut c, cc) = griddle_walker(Block::Counter);
+        put_item(&mut c, cc, "rice_grains");
+        let (mut b, bc) = griddle_walker(Block::ButcherBlock);
+        put_item(&mut b, bc, "rice_grains");
+        for _ in 0..2000 {
+            for x in [&mut w, &mut c, &mut b] {
+                x.tick(&TickInput::default());
+            }
+        }
+        assert_eq!(w.stations.get(cell).unwrap().item, "raw_salmon");
+        assert_eq!(c.stations.get(cc).unwrap().item, "rice_grains");
+        assert_eq!(b.stations.get(bc).unwrap().item, "rice_grains");
+        assert_eq!(c.processing.iter().count() + b.processing.iter().count(), 0);
+    }
+
+    #[test]
+    fn world_hash_covers_timer_progress() {
+        let run = |ticks: u32| {
+            let (mut w, cell) = griddle_walker(Block::Griddle);
+            put_item(&mut w, cell, "rice_grains");
+            for _ in 0..ticks {
+                w.tick(&TickInput::default());
+            }
+            w.world_hash()
+        };
+        assert_eq!(run(3), run(3));
+        assert_ne!(run(3), run(4));
     }
 }

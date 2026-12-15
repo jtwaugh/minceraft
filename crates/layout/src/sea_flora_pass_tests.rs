@@ -279,3 +279,63 @@ fn kelp_is_the_same_across_a_split_column_border() {
     }
     assert!(seen > 0);
 }
+
+/// An entry of `shape` that places oyster blocks, which nothing else makes.
+fn broad(shape: &str) -> SeaFlora {
+    let text = format!(
+        "[[sea_flora]]\nname = \"grass\"\nshape = \"{shape}\"\nblocks = [\"oyster\"]\n\
+         habitats = [\"cold_open\", \"temperate_open\", \"rocky_shore\"]\n\
+         bottom = [\"sand\", \"gravel\", \"stone\"]\ndepth_min = 1\ndepth_max = 12\n\
+         cluster_scale = 8.0\nsalt = 4\nchance = 0.5\n"
+    );
+    SeaFlora::from_toml(&text, &Habitats::shipped()).unwrap()
+}
+
+#[test]
+fn cross_is_one_cell_on_its_bottom_block_like_a_cluster() {
+    let cross = broad("cross");
+    assert_eq!(cross.entries[0].shape, SeaFloraShape::Cross);
+    let oyster = terrain::block_id("oyster").unwrap();
+    let bottoms = &cross.entries[0].bottom;
+    for seed in SEEDS {
+        let (l, _) = route_layout(seed);
+        let (x0, z0, w, d) = AREA;
+        let a = l.generate_with_flora(x0, z0, w, d, false, &cross);
+        let b = l.generate_with_flora(x0, z0, w, d, false, &broad("cluster"));
+        assert_eq!(a.blocks, b.blocks, "seed {seed}");
+        let mut n = 0;
+        for col in a.blocks.chunks_exact(HEIGHT) {
+            let cells: Vec<usize> = (0..HEIGHT).filter(|&y| col[y] == oyster).collect();
+            assert!(cells.len() <= 1);
+            for y in cells {
+                assert!(bottoms.contains(&col[y - 1]));
+                n += 1;
+            }
+        }
+        assert!(n > 0, "seed {seed}");
+    }
+}
+
+#[test]
+fn cross_overlapping_regions_agree() {
+    let cross = broad("cross");
+    for seed in SEEDS {
+        let (l, _) = route_layout(seed);
+        for decorate in [false, true] {
+            let big = l.generate_with_flora(-64, -64, 128, 128, decorate, &cross);
+            for (x0, z0, w, d) in [(-64, -64, 40, 70), (-30, -10, 94, 21), (5, -64, 59, 128)] {
+                let part = l.generate_with_flora(x0, z0, w, d, decorate, &cross);
+                for z in 0..d {
+                    let a = big.index((x0 + 64) as u32, 0, (z0 + 64) as u32 + z);
+                    let b = part.index(0, 0, z);
+                    let n = w as usize * HEIGHT;
+                    assert_eq!(
+                        big.blocks[a..a + n],
+                        part.blocks[b..b + n],
+                        "{x0},{z0} row {z}"
+                    );
+                }
+            }
+        }
+    }
+}

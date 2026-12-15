@@ -100,6 +100,6 @@ down KeyW
 frame 50 x2
 expect sprinting = true
 expect no event entered_water
-until events > 0
+until events.entered_water > 0
 expect event entered_water player=player
 expect sprinting = false

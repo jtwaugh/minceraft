@@ -76,3 +76,25 @@ fn file_round_trips_validates_and_has_score_comments() {
         assert!(validate_level(&layout, level, &t).passed());
     }
 }
+
+#[test]
+fn render_records_sea_ice_band_and_reloads_equal() {
+    let best = Scored {
+        seed: 3,
+        levels: vec![crate::default_v0_level(3)],
+        route: crate::Route { points: Vec::new() },
+        score: 0.0,
+        terms: TermScores {
+            spacing_regularity: 0.0,
+            island_quality: 0.0,
+            coastline_interest: 0.0,
+            extra_islands: 0.0,
+            path_directness: 0.0,
+            climate_gradient: 0.0,
+            biome_variety: 0.0,
+        },
+    };
+    let text = render(&best).unwrap();
+    assert!(text.contains("sea_ice_band = true"));
+    assert_eq!(LevelFile::from_toml(&text).unwrap(), level_file(&best));
+}

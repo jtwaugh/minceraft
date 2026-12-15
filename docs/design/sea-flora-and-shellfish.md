@@ -17,7 +17,7 @@ Checked against the code. Phase A is built (above the older notes below, which d
 
 - **Phase A done (plan #1545):** `waterlogged` block property and water physics (#1582), selection boxes and eye-in-water targeting (#1613), Rust mesher (#1641) and JS mesher parity (#1685). Test block `test_waterlogged_plant` in `data/blocks.toml`; tests: `waterlogged_cells_swim_exactly_like_water` (`crates/game/src/walk.rs`), `an_eye_in_water_sees_through_plain_water` and `an_eye_above_water_stops_on_the_surface` (`crates/game/src/targeting.rs`), `crates/mesh/src/mesh.rs` and `viewer/test/mesh_waterlogged.test.mjs`.
 
-- **Phase B mostly built (plan #1697 open):** `data/sea_flora.toml` (kelp, oyster, scallop) with the loader in `crates/layout/src/sea_flora.rs` and `sea_flora_rules.rs`, baked in at build time (#1745, #1822, #1864, #1867); the placement pass in `crates/layout/src/sea_flora_pass.rs` (oysters, scallops and kelp columns, #1702, #1703); waterlogged `kelp_0`, `kelp_1` and the cluster blocks in `data/blocks.toml` (#1698); the `cluster` shape in the Rust and JS meshers (#1699, #1700). Still missing: the level-validation check and the 100-seed acceptance test (#1704, open). Phases C and D are not started.
+- **Phase B mostly built (plan #1697 closed):** `data/sea_flora.toml` (kelp, oyster, scallop) with the loader in `crates/layout/src/sea_flora.rs` and `sea_flora_rules.rs`, baked in at build time (#1745, #1822, #1864, #1867); the placement pass in `crates/layout/src/sea_flora_pass.rs` (oysters, scallops and kelp columns, #1702, #1703); waterlogged `kelp_0`, `kelp_1` and the cluster blocks in `data/blocks.toml` (#1698); the `cluster` shape in the Rust and JS meshers (#1699, #1700). The level-validation check (`crates/layout/src/validation_sea_flora.rs`) and the 100-seed acceptance test (`crates/layout/src/sea_flora_acceptance_tests.rs`) landed in #1923. Still missing: seagrass and sea urchin (see the note below). Phases C and D are not started.
 
 - **No waterlogged block.** `data/blocks.toml` has no `waterlogged` property. Water is block id 6 (`liquid = true`, `collision = "none"`, `opacity = 3`). Game code asks "is this water" through the `liquid` flag: `crates/game/src/collision.rs` (around line 97), `crates/game/src/walk.rs` (`liquid_at`, line 1219, and the swim check near line 1328) and `crates/game-web/src/lib.rs` (`liquid_at`).
 - **Meshers.** `viewer/mesh.js` (JS) and `crates/mesh` (Rust/wasm, built under `viewer-rendering.md` Phase E, which is `done`) both draw water, water tops, cross plants (`crates/mesh/src/plants.rs`) and other shapes (`shapes.rs`). Neither draws two things in one cell.
@@ -32,6 +32,8 @@ Checked against the code. Phase A is built (above the older notes below, which d
 - **Already agrees:** this doc's habitat names, the `biome-flora.md` "Underwater flora (moved out)" section (decided in #1466), and the rule that Beta has no underwater flora.
 
 ## Reconciliation notes
+
+**Phase B still incomplete (plan #1697).** Plan #1697 built kelp, oyster and scallop only. `data/sea_flora.toml` has no `seagrass` or `sea_urchin` entry, `data/blocks.toml` has no `seagrass` or urchin cluster block, and the placement pass, art and tests do not cover them. They depend on open questions 6 (seagrass: keep or drop) and 8 (urchin habitat fit); the rest of the phase (placement, validation, 100-seed test for kelp, oyster, scallop) is done.
 
 1. **Rule 4 of section 1 vs picking-plants note 3.** `picking-plants.md` says picked plants do not grow back and edits are kept for the session (#659). Section 5 makes sea flora grow back at each day start. This is a deliberate exception for sea flora only; the edit layer needs a way to mark an edit as "regrows" (for example a set of positions kept next to the edits) and to clear it at day start. Suggest recording the sea flora edits separately so "no other edit undone" is easy to test.
 2. **Where "water" is decided.** Physics, targeting and meshing each test the `liquid` flag, so the smallest way to add `waterlogged` is to make `BlockInfo::liquid` (or a new `is_water()` helper) true for waterlogged blocks, and have the two meshers treat the property separately. Check the `liquid` use sites in `walk.rs` and `collision.rs` before choosing; a waterlogged block must still have `collision = "none"` and its own selection box.
@@ -97,13 +99,15 @@ A new block property, `waterlogged = true` in `data/blocks.toml`.
 |---|---|---|---|---|---|
 | kelp | column, 3 to 12 cells tall, top at least 1 below the surface or touching it | `cold_open`, `temperate_open`, `rocky_shore` | gravel, stone, sand | 4 to 16 | `kelp` |
 | seagrass | cross | `warm_shallows`, `temperate_open` | sand | 1 to 6 | nothing (cover only) |
-| sea urchin | cluster | `rocky_shore`, `warm_shallows` | stone, gravel | 2 to 8 | `sea_urchin` |
+| sea urchin | cluster | `rocky_shore`, `warm_shallows` | stone, gravel, sand | 2 to 8 | `sea_urchin` |
 | oyster | cluster | `rocky_shore`, `temperate_open` near shore | gravel, stone | 1 to 5 | `oyster` |
 | scallop | cluster | `cold_open`, `temperate_open` | sand, gravel | 3 to 12 | `scallop` |
 
 All of this is data in a new `data/sea_flora.toml`, in the style of `data/flora.toml`: block, shape, habitats, bottom blocks, depth range, cluster scale, salt and a chance per eligible column. Clusters use patch noise so kelp forms forests and oysters form beds, not an even sprinkle.
 
 Kelp columns grow only up from a bottom block. Shellfish sit on the bottom block, one per cell. Nothing grows in `frozen` or `deep_water` columns, or in the route channel (so the raft never drags through a kelp forest), the spawn water radius or under the raft.
+
+Seagrass is kept as cover only: it gives no item, and Phase B includes its waterlogged `cross` block, art, `data/sea_flora.toml` entry and placement tests. (Decided in #2374.)
 
 > **Reconciler:** `rocky_shore` is defined as depth 8 or less, so a kelp depth of 4 to 16 only reaches 4 to 8 there; `warm_shallows` is depth 6 or less on sand only, so urchins (stone, gravel) cannot occur there as `habitats.toml` stands (the habitat needs a sand seabed). "Near shore" for oysters needs a `shore_distance` limit in data. See open question 8.
 
@@ -194,10 +198,8 @@ New entries in `art/PROMPT.md` and drawn in `art/`:
 3. **Where placement lives.** A: a layout pass keyed on habitat, as above. B: the terrain flora pass with new depth and bottom conditions in `data/flora.toml`, which keeps one flora framework but can't see habitats or shore distance.
 4. **Kelp to nori.** A: the griddle, as above. B: a drying rack station on the raft (the same `drying_rack` block the villages idea, #1528, adds).
 5. **Fish cover.** Should fish prefer swimming near kelp and seagrass (a small steer in the fish idea's wander), or ignore flora?
-6. **Seagrass.** A: cover only, no item. B: drop seagrass, ship only kelp and the shellfish.
 
 ### Reconciler questions
 
 7. **Existing seaweed art.** `seaweed_0..2` and the item `seaweed` already exist in `art/PROMPT.md`. A: reuse them as `kelp_*` and `kelp` (rename in `art/`, data and tiles). B: keep them (they may be a crop) and draw new `kelp_*`.
-8. **Habitat fit.** Urchins in `warm_shallows` conflict with that habitat requiring a sand seabed (`data/habitats.toml`). A: drop `warm_shallows` and the sand-only condition for urchins (rocky shore only). B: let urchins sit on sand in `warm_shallows`, adding sand to their bottoms. C: change the habitat rule. Also set a shore-distance limit for "oyster near shore" (suggest 6 columns, the `rocky_shore` limit).
 9. **Day start.** Does regrowth happen at tick 0 of each gathering phase, or at every phase change? Suggest the start of each gathering phase, if a day is one gathering plus one service phase.

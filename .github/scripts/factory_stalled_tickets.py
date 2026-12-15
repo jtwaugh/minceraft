@@ -7,6 +7,8 @@ pushed without opening a PR blocked every restart (`tickets.claimed`), so
 the ticket sat silently (#777). For each open `factory` ticket with a start
 marker, no open PR, no `local` label and no implementer run in progress:
 
+- the implementer's result since the last start holds `needs_maintainer`:
+  leave it (`stopped`); the needs-you pass flags it;
 - a `claude/issue-<n>-` branch has work and no PR (`snap.stray[n]`): open
   the PR from it. CI and the reviewer then run, and the Blocked-fix pass
   takes it from there;
@@ -18,7 +20,9 @@ Implementer runs come from `snap.implementer_runs` (claude.yml runs, named
 title). A start marker with no run after FIX_LOST_AFTER counts as a start
 that ran and failed.
 """
+import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 
@@ -29,6 +33,7 @@ from factory_tick import FIX_LOST_AFTER, Action  # noqa: E402
 import tickets  # noqa: E402
 
 ACTIVE = {"queued", "in_progress", "waiting", "requested", "pending"}
+RESULT = re.compile(r"<!-- factory-result role=implementer issue=(\d+) -->\s*```json\s*(.*?)```", re.S)
 
 
 def key_of(n):
@@ -39,9 +44,26 @@ def _time(s):
     return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
+def stopped_kind(t, last):
+    """The `kind` of the implementer's `needs_maintainer` result, when its
+    newest result on the ticket is one and came after the last start."""
+    found = [(c["created_at"], m.group(2)) for c in t.get("comments", [])
+             if c.get("user") in tickets.TRUSTED
+             for m in [RESULT.search(c.get("body") or "")] if m and int(m.group(1)) == t["number"]]
+    if not found or _time(max(found)[0]) <= last:
+        return None
+    try:
+        asked = json.loads(max(found)[1]).get("needs_maintainer")
+    except (ValueError, AttributeError):
+        return None
+    return (asked.get("kind") or "needs-you") if isinstance(asked, dict) else None
+
+
 def state_of(snap, t, now=None):
     """(state, detail) of a started ticket with no PR, or None when it isn't
-    one. States: running, starting, open-pr, restart, ask, asked."""
+    one. States: running, starting, stopped, open-pr, restart, ask, asked.
+    `stopped`: the run after the last start asked the maintainer instead of
+    opening a PR (detail: the question's kind); a later start clears it."""
     now = now or datetime.now(timezone.utc)
     n, by = t["number"], {i["number"]: i for i in snap.issues}
     prs = [_as_pr(p) for p in snap.prs if p.get("state", "open") == "open"]
@@ -59,6 +81,9 @@ def state_of(snap, t, now=None):
     if not any(_time(r["created_at"]).timestamp() >= last.timestamp() - 120 for r in runs) \
             and (now - last).total_seconds() < FIX_LOST_AFTER:
         return "starting", "started; its run hasn't appeared yet"
+    kind = stopped_kind(t, last)
+    if kind:
+        return "stopped", kind
     stray = getattr(snap, "stray", {}).get(n, [])
     if stray:
         return "open-pr", stray[0]

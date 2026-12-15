@@ -70,9 +70,15 @@ pub enum ActionKind {
     PutDown,
     /// Put the carried item in a chest (cooking-stations 7.2).
     Store,
+    /// Open a chest's slot view with empty hands (cooking-stations 7.2).
+    Open,
     Take,
+    /// Hand the carried item over at the serving hatch (first-service 2).
+    Serve,
     Cast,
     Reel,
+    /// One press of the knife on a butcher block (cooking-stations 4.2).
+    Work,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -223,9 +229,12 @@ fn parse_action(value: &str) -> Option<ActionKind> {
         "forage" => Some(ActionKind::Forage),
         "put_down" => Some(ActionKind::PutDown),
         "store" => Some(ActionKind::Store),
+        "open" => Some(ActionKind::Open),
         "take" => Some(ActionKind::Take),
+        "serve" => Some(ActionKind::Serve),
         "cast" => Some(ActionKind::Cast),
         "reel" => Some(ActionKind::Reel),
+        "work" => Some(ActionKind::Work),
         _ => None,
     }
 }
@@ -490,9 +499,12 @@ fn run_action(
         | ActionKind::Pick
         | ActionKind::PutDown
         | ActionKind::Store
+        | ActionKind::Open
         | ActionKind::Take
+        | ActionKind::Serve
         | ActionKind::Cast
-        | ActionKind::Reel => {}
+        | ActionKind::Reel
+        | ActionKind::Work => {}
         ActionKind::Forage => {
             forage();
         }
@@ -787,6 +799,12 @@ mod tests {
             rule(
                 Held::AnyItem,
                 Button::Interact,
+                Target::Block("serving_hatch".into()),
+                ActionKind::Serve,
+            ),
+            rule(
+                Held::AnyItem,
+                Button::Interact,
                 Target::Block("chest".into()),
                 ActionKind::Store,
             ),
@@ -799,6 +817,12 @@ mod tests {
             rule(
                 Held::Empty,
                 Button::Interact,
+                Target::Block("chest".into()),
+                ActionKind::Open,
+            ),
+            rule(
+                Held::Empty,
+                Button::Interact,
                 Target::Station,
                 ActionKind::Take,
             ),
@@ -807,7 +831,7 @@ mod tests {
         expected[2].require_air_above = true;
         expected[4].require_air_above = true;
         expected[4].target_face = Some("top".into());
-        expected[12].target_face = Some("top".into());
+        expected[13].target_face = Some("top".into());
         // Later sections append rules after the section 7 ones.
         assert_eq!(
             Interactions::default_rules().rules[..expected.len()],
@@ -847,9 +871,20 @@ mod tests {
         }
         let c = ctx(item(), Button::Interact, "counter", Face::Top);
         assert_eq!(action(&c), Some(ActionKind::PutDown));
-        // Empty hands on a chest: the existing take rule (the chest view is decided elsewhere).
-        let c = ctx(HeldThing::Empty, Button::Interact, "chest", Face::Top);
+    }
+
+    #[test]
+    fn empty_hands_open_a_chest_and_still_take_from_a_counter() {
+        for face in [Face::Top, Face::Bottom, Face::North, Face::East] {
+            let c = ctx(HeldThing::Empty, Button::Interact, "chest", face);
+            assert_eq!(action(&c), Some(ActionKind::Open), "{face:?}");
+        }
+        let c = ctx(HeldThing::Empty, Button::Interact, "counter", Face::Top);
         assert_eq!(action(&c), Some(ActionKind::Take));
+        assert_eq!(
+            one_rule("empty", "interact", "block:chest", "open")[0].action,
+            ActionKind::Open
+        );
     }
 
     #[test]
@@ -995,6 +1030,23 @@ mod tests {
             ..TargetFacts::default()
         };
         c
+    }
+
+    #[test]
+    fn knife_works_only_the_butcher_block() {
+        let on = |held, button, block| action(&ctx(held, button, block, Face::Top));
+        let knife = || tool("knife");
+        assert_eq!(
+            on(knife(), Button::Secondary, "butcher_block"),
+            Some(ActionKind::Work)
+        );
+        assert_eq!(
+            on(HeldThing::Empty, Button::Secondary, "butcher_block"),
+            None
+        );
+        assert_eq!(on(tool("sword"), Button::Secondary, "butcher_block"), None);
+        assert_eq!(on(knife(), Button::Secondary, "griddle"), None);
+        assert_eq!(on(knife(), Button::Primary, "butcher_block"), None);
     }
 
     #[test]

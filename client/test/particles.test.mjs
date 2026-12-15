@@ -176,3 +176,18 @@ test('particle textures are packed into the scene atlas and exist in the art', (
     assert.ok(art.includes(`"${name}"`), name);
   }
 });
+
+test('a cooking griddle cell puffs with frames 0..7 over a puff\'s life; no cells, no puffs', () => {
+  const p = createParticles();
+  p.spawnPuff([], 1);
+  assert.equal(p.count, 0);
+  p.spawnPuff([[3, 64, 5]], 1);
+  assert.ok(p.count > 0);
+  assert.ok(p.list.every((q) => q.sprite === 'puff' && q.frame === 0 && q.pos[1] > 64));
+  const frames = new Set();
+  for (let i = 0; i < 20; i++) {
+    p.update(0.04);
+    for (const q of p.list) { frames.add(q.frame); assert.equal(particleTexture(q), `puff_${q.frame}`); }
+  }
+  assert.deepEqual([...frames].sort(), [0, 1, 2, 3, 4, 5, 6, 7]);
+});

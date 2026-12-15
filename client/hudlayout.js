@@ -24,6 +24,9 @@ export const TOP_MARGIN = 8;
 export const TIMER_PAD_X = 8;
 export const TIMER_PAD_Y = 4;
 export const LABEL_GAP = 4;
+/** Texels between the timer box and the orders strip below it, and the strip's padding (sides, top and bottom). */
+export const ORDERS_GAP = 2;
+export const ORDERS_PAD = 4;
 /** Texels between the message line and whatever sits below it (the hearts or the hands label). */
 export const MESSAGE_GAP = 2;
 /** The icon texture drawn for each timer phase. */
@@ -54,6 +57,7 @@ function row(set, names, x, y, gap) {
  * empty). The belt panel is centred in the viewport with the hands strip on its right (when that would run off the
  * viewport, the two strips are centred together as a column instead); the hearts sit above on the belt panel's left
  * edge and the name above it on its right edge, or above the hearts when the two would not fit side by side.
+ * `rects.orders` is the strip under the timer holding one icon per open order (`{ x, y, w, h, icons, names }`: `names[i]` is the index into the model's open list that `icons[i]` draws; zero-sized with none when nothing shows, as for orders off or an order without a texture).
  * `rects.message` is the message line (`{ x, y, w, h, scale, glyphs }`, zero-sized when empty), centred above the hearts and the name, shrunk in whole texels to clear the crosshair's zone.
  */
 export function hudLayout(model, set, viewport) {
@@ -133,6 +137,21 @@ export function hudLayout(model, set, viewport) {
     return rect(timerLeft + g.x, timerTop + Math.floor((timerRow.h * scale - g.h) / 2), g.w, g.h);
   });
 
+  // The open orders' icons, in list order, on a strip centred under the timer; orders without a texture are left out.
+  const named = model.orders.open.map((n, i) => ({ n, i })).filter(({ n }) => textureSize(set, n));
+  const orderRow = row(set, named.map(({ n }) => n), 0, 0, LABEL_GAP);
+  const ordersW = named.length ? orderRow.w * scale + 2 * ORDERS_PAD * scale : 0;
+  const ordersH = named.length ? orderRow.h * scale + 2 * ORDERS_PAD * scale : 0;
+  const ordersX = Math.floor((vw - ordersW) / 2), ordersY = TOP_MARGIN + timerH + ORDERS_GAP * scale;
+  const orders = {
+    ...rect(ordersX, ordersY, ordersW, ordersH),
+    icons: orderRow.rects.map((q) => {
+      const g = grow(q);
+      return rect(ordersX + ORDERS_PAD * scale + g.x, ordersY + ORDERS_PAD * scale + Math.floor((orderRow.h * scale - g.h) / 2), g.w, g.h);
+    }),
+    names: named.map(({ i }) => i),
+  };
+
   // The name sits above the hands strip, right-aligned with it, in the pixel font.
   const name = model.hands ? String(model.hands) : '';
   const measure = (k) => (name ? measureString(set, name, k) : { w: 0, h: 0 });
@@ -176,6 +195,7 @@ export function hudLayout(model, set, viewport) {
         phase: phaseSize ? timerParts[0] : null,
         digits: timerParts.slice(phaseSize ? 1 : 0),
       },
+      orders,
       handsPanel: rect(handsPanelX, panelY, handsPanelW, panelH),
       handsSlot: { ...handsSlot, icon: heldIcon },
       message,

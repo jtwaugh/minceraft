@@ -8,6 +8,7 @@ export const ITEM_TEXTURES = [
   'seeds', 'raw_beef', 'leather', 'raw_pork', 'raw_chicken', 'feather',
   'dandelion_flower', 'rose_flower', 'wheat',
   'raw_salmon', 'raw_tuna', 'raw_mackerel', 'raw_squid',
+  'rice_grains', 'nori', 'cucumber', 'salmon_slices', 'cooked_rice', 'cucumber_slices', 'plate',
 ];
 
 /** The icon texture name for item `name`, or null for an unknown item (drawn grey). */
@@ -64,6 +65,15 @@ export const STATION_ITEM_SIZE = 0.5; // edge of an item resting on a station, i
 export function readStations(walk) {
   const cells = Array.from(walk.station_cells());
   return Array.from(walk.station_item_names()).map((name, i) => ({ cell: cells.slice(i * 3, i * 3 + 3), name }));
+}
+
+/** `[{ cell, station, progress, total, done }]` for stations with work or a finished result (Walk.station_progress). */
+export function readStationProgress(walk) {
+  const v = Array.from(walk.station_progress());
+  return Array.from(walk.station_progress_names()).map((station, i) => {
+    const [x, y, z, progress, total, done] = v.slice(i * 6, i * 6 + 6);
+    return { cell: [x, y, z], station, progress, total, done: done === 1 };
+  });
 }
 
 /**

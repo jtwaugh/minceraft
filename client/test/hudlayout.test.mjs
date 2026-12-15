@@ -262,3 +262,33 @@ for (const [w, h, name] of [...sweep, [320, 568, 'narrow phone']]) {
     }
   });
 }
+
+const orderSet = { ...set, batches: { ui: { textures: { ...set.batches.ui.textures, raw_salmon: grid(8, 8), wheat: grid(8, 8) } } } };
+const withOrders = (open) => hudModel({ belt, health: 19, maxHealth: 20, secondsLeft: 42, orders: { open, served: 0, asked: open.length } });
+const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+test('orders: nothing is laid out while the list is empty', () => {
+  const { rects } = hudLayout(withOrders([]), orderSet, { w: 1366, h: 768 });
+  assert.deepEqual(rects.orders, { x: Math.floor(1366 / 2), y: rects.orders.y, w: 0, h: 0, icons: [], names: [] });
+});
+
+for (const [w, h, name] of sweep.slice(0, 4)) {
+  test(`orders: one icon per open order, clear of the timer, belt and hearts at ${w}x${h} (${name})`, () => {
+    const { rects, scale } = hudLayout(withOrders(['raw_salmon', 'wheat', 'raw_salmon']), orderSet, { w, h });
+    const o = rects.orders;
+    assert.equal(o.icons.length, 3);
+    assert.deepEqual(o.names, [0, 1, 2]);
+    for (const r of o.icons) {
+      assert.equal(r.w, 8 * scale);
+      assert.ok(r.x >= o.x && r.x + r.w <= o.x + o.w && r.y >= o.y && r.y + r.h <= o.y + o.h);
+    }
+    for (const other of [rects.timer, rects.beltPanel, rects.handsPanel, rects.hearts]) assert.ok(!overlaps(o, other));
+    assert.ok(o.x >= 0 && o.x + o.w <= w);
+  });
+}
+
+test('orders: an order with no texture is left out and the rest keep their indices', () => {
+  const { rects } = hudLayout(withOrders(['raw_salmon', 'mystery', 'wheat']), orderSet, { w: 1366, h: 768 });
+  assert.deepEqual(rects.orders.names, [0, 2]);
+  assert.equal(rects.orders.icons.length, 2);
+});

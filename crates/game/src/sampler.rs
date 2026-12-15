@@ -115,6 +115,17 @@ impl Sampler {
         self.acc.select_tool(slot);
     }
 
+    /// The chest view picked slot `slot` (cooking-stations 7.2). Not bound to
+    /// a key: the client's chest mode calls it, like `select` for the belt.
+    pub fn pick_chest_slot(&mut self, slot: u8) {
+        self.acc.pick_chest_slot(slot);
+    }
+
+    /// The chest view was dismissed without a pick.
+    pub fn close_chest(&mut self) {
+        self.acc.close_chest();
+    }
+
     /// Mouse wheel: `dy` > 0 is scrolling down, which moves to the next
     /// slot; scrolling up moves to the previous. Wraps around the belt.
     pub fn wheel(&mut self, dy: f32) {

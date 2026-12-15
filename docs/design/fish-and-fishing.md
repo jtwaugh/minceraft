@@ -9,11 +9,12 @@ phases:
   B: done
   C: done
   D: done
-  E: todo
+  E: done
 ---
 
 ## Current state
 
+- **Phase E done (plan #2299).** Squid body data is in `data/fish_bodies.toml` (#2384), squid spawn at phase changes up to the SPEC 14 cap (#2394), the rod never hooks one (#2389), a sword kill gives `raw_squid` (#2388), the client has the squid box model (#2317) and `client/test/scripts/squid.input` covers both (#2395).
 - **Phase D done (plans #2061 and #2224).** The rod, bobber, bite, reel and sword catches were built by plan #2061's tickets (#2062 to #2080); plan #2224 added the empty-stock rule (#2248), splash particles (#2247), the lured-fish export (#2246), wake particles (#2250), sprite drawing of both (#2253) and the input script (#2256). `client/particles.js` now has the `splash` and `fishing_wake` sprite particles. The older bullets saying no fish items, rod or particles exist predate this.
 - **Phase C done (plan #1905).** `Walker` owns and ticks a `FishWorld` (#1928), `game-web` exports fish rows and `spawn_fish` (#1939), `client/fishmodels.js` holds the fish box models and pose (#1925) with a tail swing tied to swim speed (#1949), `client/overlay.js` reads fish and the DSL has fish expectations with `client/test/scripts/fish.input` (#1986), and `client/scene.js` draws them (#2039). Fish are drawn before the blended water pass.
 - **Phase B done (plan #1833).** `crates/game` has `fish_spawn_config.rs`, `fish_columns.rs`, `fish_entities.rs`, `fish_spawner.rs`, `fish_steer.rs` and `fish_world.rs`, tested headless by `crates/game/tests/fish_days.rs` (plan #1601: #1663, #1665, #1666, #1668, #1675, #1677; stock reset on entering gathering: #1841). `FishWorld` is still called only from tests, not the game tick; Phases C and D wire it when a consumer exists.

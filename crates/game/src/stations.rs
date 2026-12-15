@@ -126,6 +126,14 @@ impl Stations {
         self.items.remove(&cell)
     }
 
+    /// Swap the item on an occupied cell for `item`, returning the old one.
+    /// An empty cell is left empty and `None` comes back.
+    pub fn replace(&mut self, cell: [i32; 3], item: ItemInstance) -> Option<ItemInstance> {
+        self.items
+            .get_mut(&cell)
+            .map(|slot| std::mem::replace(slot, item))
+    }
+
     /// The item on `cell`, if any.
     pub fn get(&self, cell: [i32; 3]) -> Option<&ItemInstance> {
         self.items.get(&cell)
@@ -152,6 +160,16 @@ mod tests {
         assert_eq!(s.put_down([1, 2, 3], item("fish")), Ok(()));
         assert_eq!(s.put_down([1, 2, 3], item("stick")), Err(item("stick")));
         assert_eq!(s.get([1, 2, 3]), Some(&item("fish")));
+    }
+
+    #[test]
+    fn replace_swaps_only_occupied_cells() {
+        let mut s = Stations::new();
+        assert_eq!(s.replace([0, 0, 0], item("fish")), None);
+        assert_eq!(s.get([0, 0, 0]), None);
+        s.put_down([0, 0, 0], item("fish")).unwrap();
+        assert_eq!(s.replace([0, 0, 0], item("stick")), Some(item("fish")));
+        assert_eq!(s.get([0, 0, 0]), Some(&item("stick")));
     }
 
     #[test]
@@ -190,7 +208,7 @@ mod tests {
         for n in ["counter", "butcher_block", "griddle"] {
             assert!(k.is_station(n) && k.holds_on_top(n), "{n}");
         }
-        for n in ["chest", "plate_rack"] {
+        for n in ["chest", "plate_rack", "serving_hatch"] {
             assert!(k.is_station(n) && !k.holds_on_top(n), "{n}");
         }
         assert!(!k.is_station("dirt") && !k.holds_on_top("dirt"));

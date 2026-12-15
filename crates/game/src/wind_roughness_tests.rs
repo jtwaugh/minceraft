@@ -249,7 +249,7 @@ fn cached_value_matches_uncached_at_forest_plains_and_sea() {
 }
 
 fn wind_speed(w: &crate::wind_field::Wind, (x, z): (f64, f64), ticks: f64) -> f64 {
-    let (dx, dz) = w.at(x, z, ticks);
+    let (dx, dz) = w.at(x, w.surface_height(x, z), z, ticks);
     (dx * dx + dz * dz).sqrt()
 }
 
@@ -317,11 +317,12 @@ fn wind_direction_ignores_roughness_and_caches_agree() {
     let s = spots(&c, &scan());
     for p in [s.forest, s.plains, s.sea] {
         for t in [0.0, 3000.0, 9000.0] {
-            let (a, b) = (flat.at(p.0, p.1, t), rough.at(p.0, p.1, t));
+            let y = rough.surface_height(p.0, p.1);
+            let (a, b) = (flat.at(p.0, y, p.1, t), rough.at(p.0, y, p.1, t));
             let (da, db) = (direction(a.0, a.1), direction(b.0, b.1));
             assert!((da.0 - db.0).abs() < 1e-9 && (da.1 - db.1).abs() < 1e-9);
             let cold = Wind::new(SEED, wc.clone(), &c);
-            assert_eq!(cold.at(p.0, p.1, t), b);
+            assert_eq!(cold.at(p.0, y, p.1, t), b);
         }
     }
 }

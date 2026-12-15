@@ -4,11 +4,13 @@
 //! submitted just before it. Its text form is one line per record,
 //!
 //! ```text
-//! tick 1203: input {fwd=3f800000 str=0 yaw=0 pitch=0 flags=0 slot=-}; commands ["give hoe"]
+//! tick 1203: input {fwd=3f800000 str=0 yaw=0 pitch=0 flags=0 slot=- chest=-}; commands ["give hoe"]
 //! ```
 //!
 //! after a leading `cheated true|false` line. Floats are written as the hex
-//! of their bits so they round-trip exactly.
+//! of their bits so they round-trip exactly. `chest` is the slot picked in
+//! the open chest view and flag bit 8 is `chest_close`; recordings from
+//! before they existed parse with neither.
 //!
 //! `Recorder` captures a session as it runs and `replay` feeds a recording
 //! to a fresh `Walker`. `Walker::world_hash` is FNV-1a 64 over: `sim_tick`,
@@ -148,6 +150,7 @@ fn flags_of(i: &TickInput) -> u32 {
         i.interact,
         i.drop,
         i.sprint,
+        i.chest_close,
     ]
     .iter()
     .enumerate()
@@ -232,21 +235,30 @@ fn parse_input(body: &str) -> Result<TickInput, String> {
                 input.interact = bit(5);
                 input.drop = bit(6);
                 input.sprint = bit(7);
+                input.chest_close = bit(8);
             }
-            "slot" => {
-                input.tool_slot = if v == "-" {
-                    None
-                } else {
-                    match v.parse::<u8>() {
-                        Ok(n) => Some(n),
-                        Err(_) => return bad(format!("bad slot {v:?}")),
-                    }
-                }
-            }
+            "slot" => input.tool_slot = parse_slot(v)?,
+            "chest" => input.chest_slot = parse_slot(v)?,
             _ => return bad(format!("unknown input field {k:?}")),
         }
     }
     Ok(input)
+}
+
+/// `-` for none, else a slot number.
+fn parse_slot(v: &str) -> Result<Option<u8>, String> {
+    match v {
+        "-" => Ok(None),
+        _ => v
+            .parse::<u8>()
+            .map(Some)
+            .or_else(|_| bad(format!("bad slot {v:?}"))),
+    }
+}
+
+/// `-` for none, else the slot number.
+fn slot_text(slot: Option<u8>) -> String {
+    slot.map_or("-".to_string(), |n| n.to_string())
 }
 
 impl Recording {
@@ -254,17 +266,17 @@ impl Recording {
         let mut out = format!("cheated {}\n", self.cheated);
         for r in &self.ticks {
             let i = &r.input;
-            let slot = i.tool_slot.map_or("-".to_string(), |n| n.to_string());
             let cmds: Vec<String> = r.commands.iter().map(|c| quote(c)).collect();
             out.push_str(&format!(
-                "tick {}: input {{fwd={:x} str={:x} yaw={:x} pitch={:x} flags={} slot={}}}; commands [{}]\n",
+                "tick {}: input {{fwd={:x} str={:x} yaw={:x} pitch={:x} flags={} slot={} chest={}}}; commands [{}]\n",
                 r.tick,
                 i.move_forward.to_bits(),
                 i.move_strafe.to_bits(),
                 i.yaw.to_bits(),
                 i.pitch.to_bits(),
                 flags_of(i),
-                slot,
+                slot_text(i.tool_slot),
+                slot_text(i.chest_slot),
                 cmds.join(", ")
             ));
         }
@@ -353,6 +365,18 @@ mod tests {
         let rec = Recording::parse(text).unwrap();
         let i = &rec.ticks[0].input;
         assert!(i.jump && i.drop && !i.sprint);
+    }
+
+    #[test]
+    fn chest_pick_and_close_round_trip() {
+        let mut rec = sample();
+        rec.ticks[0].input.chest_slot = Some(17);
+        rec.ticks[1].input.chest_close = true;
+        let text = rec.to_text();
+        assert!(text.contains("slot=1 chest=17}"));
+        assert!(text.contains("flags=256 slot=- chest=-}"));
+        assert_eq!(Recording::parse(&text).unwrap(), rec);
+        assert!(Recording::parse("cheated false\ntick 1: input {chest=x}; commands []\n").is_err());
     }
 
     #[test]

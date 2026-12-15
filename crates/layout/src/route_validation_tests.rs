@@ -1,7 +1,8 @@
 use crate::validation::*;
 use crate::{
-    validate_route, DensityTerm, Layout, Level, Route, Thresholds, CHECK_ANCHORAGE_REACHABLE,
-    CHECK_CHANNEL_CLEAR,
+    build_route, build_route_layout, validate_route, DensityTerm, Layout, Level, Route, Thresholds,
+    WorldConfig, CHECK_ANCHORAGE_REACHABLE, CHECK_CHANNEL_CLEAR, CHECK_COAST_CLEAR,
+    CHECK_COAST_PRESENT,
 };
 
 fn level(id: &str, anchorage: [i32; 2]) -> Level {
@@ -182,4 +183,57 @@ fn decorated_results_do_not_depend_on_window_origin() {
     let a = validate_route(&l, &levels(), &route(), &t);
     let b = validate_route(&l, &levels(), &route(), &t);
     assert_eq!(format!("{a:?}"), format!("{b:?}"));
+}
+
+fn route_with_coast(seed: u64) -> (Route, Layout, Vec<Level>) {
+    let route = build_route(seed, 2);
+    let (layout, levels) = build_route_layout(&WorldConfig { seed }, &route);
+    (route, layout, levels)
+}
+
+#[test]
+fn built_route_passes_both_coast_checks() {
+    let (route, l, lv) = route_with_coast(11);
+    let r = validate_route(&l, &lv, &route, &Thresholds::shipped());
+    assert!(check(&r, CHECK_COAST_PRESENT).passed, "{r:?}");
+    assert!(check(&r, CHECK_COAST_CLEAR).passed, "{r:?}");
+}
+
+#[test]
+fn route_without_coast_term_fails_both_coast_checks() {
+    let (route, mut l, lv) = route_with_coast(11);
+    l.density
+        .retain(|d| !matches!(d, DensityTerm::Coast { .. }));
+    let r = validate_route(&l, &lv, &route, &Thresholds::shipped());
+    assert!(!check(&r, CHECK_COAST_PRESENT).passed, "{r:?}");
+    assert!(!check(&r, CHECK_COAST_CLEAR).passed, "{r:?}");
+}
+
+#[test]
+fn coast_inside_the_channel_fails_coast_clear() {
+    // The coast line runs 20 blocks north of the route, so with `near` 10
+    // its land starts rising at z = -10, across the channel's 6 block
+    // half-width.
+    let mut l = layout(false, Some(0.0));
+    l.density.push(DensityTerm::Coast {
+        points: vec![(-20.0, -20.0), (120.0, -20.0)],
+        seed: 3,
+        near: (10.0, 10.0),
+        ramp: (8.0, 8.0),
+        height: (6.0, 6.0),
+        width: 20.0,
+        fade: 10.0,
+        wobble_length: 200.0,
+    });
+    let r = validate_route(&l, &levels(), &route(), &Thresholds::shipped());
+    let c = check(&r, CHECK_COAST_CLEAR);
+    assert!(!c.passed && c.measured > 0.0, "{c}");
+}
+
+#[test]
+fn one_coast_check_of_each_kind() {
+    let (route, l, lv) = route_with_coast(11);
+    let r = validate_route(&l, &lv, &route, &Thresholds::shipped());
+    assert_eq!(named(&r, CHECK_COAST_PRESENT).len(), 1);
+    assert_eq!(named(&r, CHECK_COAST_CLEAR).len(), 1);
 }
