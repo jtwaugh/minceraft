@@ -59,3 +59,13 @@ test('a lily pad is one leaf-tinted quad 1/16 above the water surface it floats 
     assert.deepEqual(v.t, [128, 64, 26]);
   }
 });
+
+test('lingon, blabar and fetknopp mesh as one flat up-facing quad 1/16 above the block below', () => {
+  for (const id of [B.lingon, B.blabar, B.fetknopp]) {
+    const blocks = litter(4);
+    for (let c = 0; c < 16; c++) blocks[c * H + 60] = id;
+    const m = meshBlocks(ctx, blocks, tints(4), 4, 0);
+    assert.equal(m.cutout.faces, 16, `block ${id}`);
+    for (let i = 0; i < 16; i++) for (const v of verts(m.cutout, i)) assert.equal(v.y, 60 * 16 + 1);
+  }
+});
