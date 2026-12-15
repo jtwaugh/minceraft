@@ -92,6 +92,41 @@ test('overlapping areas with different origins agree on shared corners whose win
   assert.ok(shared > 30);
 });
 
+// Every cutout vertex tint of a flat area of plant `b` at y 60 over stone, in mesh order.
+function plantTints(b, tints, size = 8) {
+  const blocks = new Uint8Array(size * size * H);
+  for (let c = 0; c < size * size; c++) {
+    for (let y = 0; y < 60; y++) blocks[c * H + y] = B.stone;
+    blocks[c * H + 60] = b;
+  }
+  const m = meshBlocks(ctx, blocks, tints, size, 0, { origin: [100, -60] }), dv = new DataView(m.cutout.verts);
+  assert.ok(m.cutout.faces > 0);
+  return Array.from({ length: m.cutout.faces * 4 }, (_, i) => [10, 11, 12].map((k) => dv.getUint8(i * VERTEX_BYTES + k)).join(','));
+}
+
+// Each dry grass block, and the grass-tinted plant meshed the same way.
+const DRY = [[B.dry_grass, B.tall_grass_double_lower], [B.dry_grass_tall_lower, B.tall_grass_double_lower], [B.dry_grass_tall_upper, B.tall_grass_double_upper]];
+
+test('dry grass blocks take the dry tint, flat and per corner, and grass plants keep grass', () => {
+  const t = columnTints(wasm, ctx, SEED, 100, -60, 8);
+  for (const tints of [t, { ...t, corners: undefined }]) {
+    const dryAsGrass = { ...tints, grass: tints.dry, corners: tints.corners && { ...tints.corners, grass: tints.corners.dry } };
+    for (const [dry, grass] of DRY) {
+      assert.deepEqual(plantTints(dry, tints), plantTints(grass, dryAsGrass), `block ${dry}, corners ${!!tints.corners}`);
+      assert.notDeepEqual(plantTints(dry, tints), plantTints(grass, tints), `block ${dry}, corners ${!!tints.corners}`);
+    }
+  }
+});
+
+test('dry grass blocks are white when there is no dry tint', () => {
+  const t = columnTints(wasm, ctx, SEED, 100, -60, 8);
+  const white = { ...t, grass: t.grass.map(() => [1, 1, 1]), corners: { ...t.corners, grass: new Float32Array(t.corners.grass.length).fill(1) } };
+  for (const tints of [t, { ...t, corners: undefined }]) {
+    const noDry = { ...tints, dry: undefined, corners: tints.corners && { ...tints.corners, dry: undefined } };
+    for (const [dry, grass] of DRY) assert.deepEqual(plantTints(dry, noDry), plantTints(grass, white), `block ${dry}`);
+  }
+});
+
 test('placing and breaking a leaf block changes the remeshed tint', () => {
   const size = 8, pad = 1, blocks = area(0, 0, size, pad, () => false);
   const before = mesh(ctx, blocks, 0, 0, size, pad);

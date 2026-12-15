@@ -70,12 +70,12 @@ impl Tints<'_> {
         Some(match b {
             GRASS | TALL_GRASS | LARGE_FERN | BROADLEAF => grass,
             TALL_GRASS_DOUBLE_LOWER | TALL_GRASS_DOUBLE_UPPER => grass,
-            DRY_GRASS | DRY_GRASS_TALL_LOWER | DRY_GRASS_TALL_UPPER => grass,
             FERN_DOUBLE_LOWER | FERN_DOUBLE_UPPER | CATTAIL_LOWER | CATTAIL_UPPER | FERN => {
                 grass.map(|v| v * 0.88)
             }
             WATER => water,
-            DUNE_GRASS_LOWER | DUNE_GRASS_UPPER => dry,
+            DRY_GRASS | DRY_GRASS_TALL_LOWER | DRY_GRASS_TALL_UPPER | DUNE_GRASS_LOWER
+            | DUNE_GRASS_UPPER => dry,
             OAK_LEAVES | LEAF_LITTER | LINGON | BLABAR | LILY_PAD | BERRY_BUSH | BUSH
             | JUNGLE_BUSH => leaf,
             BIRCH_LEAVES => mix(self.color(b), 0.55),
@@ -140,9 +140,6 @@ mod tests {
             BROADLEAF,
             TALL_GRASS_DOUBLE_LOWER,
             TALL_GRASS_DOUBLE_UPPER,
-            DRY_GRASS,
-            DRY_GRASS_TALL_LOWER,
-            DRY_GRASS_TALL_UPPER,
         ] {
             assert_eq!(f(b), Some(G), "block {b}");
         }
@@ -156,8 +153,14 @@ mod tests {
             assert_eq!(f(b), Some(G.map(|v| v * 0.88)), "block {b}");
         }
         assert_eq!(f(WATER), Some(W));
-        for b in [DUNE_GRASS_LOWER, DUNE_GRASS_UPPER] {
-            assert_eq!(f(b), Some(D));
+        for b in [
+            DRY_GRASS,
+            DRY_GRASS_TALL_LOWER,
+            DRY_GRASS_TALL_UPPER,
+            DUNE_GRASS_LOWER,
+            DUNE_GRASS_UPPER,
+        ] {
+            assert_eq!(f(b), Some(D), "block {b}");
         }
         for b in [
             OAK_LEAVES,
