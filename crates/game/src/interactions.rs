@@ -73,6 +73,8 @@ pub enum ActionKind {
     /// Open a chest's slot view with empty hands (cooking-stations 7.2).
     Open,
     Take,
+    /// Empty hands take a fresh item from an endless supply (the plate rack).
+    Dispense,
     /// Hand the carried item over at the serving hatch (first-service 2).
     Serve,
     Cast,
@@ -231,6 +233,7 @@ fn parse_action(value: &str) -> Option<ActionKind> {
         "store" => Some(ActionKind::Store),
         "open" => Some(ActionKind::Open),
         "take" => Some(ActionKind::Take),
+        "dispense" => Some(ActionKind::Dispense),
         "serve" => Some(ActionKind::Serve),
         "cast" => Some(ActionKind::Cast),
         "reel" => Some(ActionKind::Reel),
@@ -501,6 +504,7 @@ fn run_action(
         | ActionKind::Store
         | ActionKind::Open
         | ActionKind::Take
+        | ActionKind::Dispense
         | ActionKind::Serve
         | ActionKind::Cast
         | ActionKind::Reel
@@ -819,6 +823,12 @@ mod tests {
                 Button::Interact,
                 Target::Block("chest".into()),
                 ActionKind::Open,
+            ),
+            rule(
+                Held::Empty,
+                Button::Interact,
+                Target::Block("plate_rack".into()),
+                ActionKind::Dispense,
             ),
             rule(
                 Held::Empty,

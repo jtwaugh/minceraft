@@ -1874,6 +1874,16 @@ impl Walker {
                     self.state.hands = Some(item);
                 }
             }
+            ActionKind::Dispense => {
+                let item = ItemInstance {
+                    item: "plate".to_string(),
+                };
+                self.events.push(GameEvent::ItemPickedUp {
+                    item: item.item.clone(),
+                    player: "player".to_string(),
+                });
+                self.state.hands = Some(item);
+            }
             _ => {}
         }
     }

@@ -315,3 +315,53 @@ fn knife_presses_slice_salmon_and_progress_survives_walking_away() {
         .count();
     assert_eq!((worked, processed), (work as usize, 1));
 }
+
+/// The rest cell of the first plate rack on the raft.
+fn plate_rack(scene: &RaftScene) -> [i32; 3] {
+    scene
+        .cells
+        .iter()
+        .copied()
+        .find(|&[x, y, z]| {
+            let i = scene.raft.index(
+                (x - scene.raft.x0) as u32,
+                y as u32,
+                (z - scene.raft.z0) as u32,
+            );
+            scene.raft.blocks[i] == Block::PlateRack as u8
+        })
+        .expect("a plate rack on the raft")
+}
+
+fn plate() -> ItemInstance {
+    ItemInstance {
+        item: "plate".into(),
+    }
+}
+
+#[test]
+fn plate_rack_dispenses_plates_repeatedly() {
+    let scene = raft_scene();
+    let cell = plate_rack(&scene);
+    let mut w = Walker::in_raft_scene(scene.clone()).unwrap();
+    w.set_supplies(Vec::new());
+    stand_beside(&mut w, &scene, cell, false);
+    for _ in 0..3 {
+        assert_eq!(w.hands(), None);
+        press(&mut w, cell);
+        assert_eq!(w.hands(), Some(&plate()));
+        w.clear_hands();
+        w.tick(&idle());
+    }
+}
+
+#[test]
+fn plate_rack_does_nothing_to_a_carrying_player() {
+    let scene = raft_scene();
+    let cell = plate_rack(&scene);
+    let mut w = Walker::in_raft_scene(scene.clone()).unwrap();
+    w.set_supplies(Vec::new());
+    stand_beside(&mut w, &scene, cell, true);
+    press(&mut w, cell);
+    assert_eq!(w.hands(), Some(&beef()));
+}

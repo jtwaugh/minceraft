@@ -100,6 +100,13 @@ button = "interact"
 target = "block:chest"
 action = "open"
 
+# The plate rack hands out a plate each press (cooking-stations 5); above take.
+[[rule]]
+held = "empty"
+button = "interact"
+target = "block:plate_rack"
+action = "dispense"
+
 [[rule]]
 held = "empty"
 button = "interact"
