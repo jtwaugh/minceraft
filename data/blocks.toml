@@ -876,3 +876,15 @@ collision = "full"
 opacity = 255
 opaque_cube = true
 color = "#a9814a"
+
+# Seagrass (sea-flora-and-shellfish B, 3): a waterlogged cross, nothing places it yet.
+[[block]]
+id = 91
+name = "seagrass"
+fire = [0, 0]
+collision = "none"
+opacity = 3
+opaque_cube = false
+waterlogged = true
+selection_inset = 3
+color = "#3f8a4a"

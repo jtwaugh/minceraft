@@ -90,6 +90,7 @@ pub mod b {
     pub const SMORBLOMMA: u8 = 88;
     pub const MIDSOMMARBLOMSTER: u8 = 89;
     pub const SERVING_HATCH: u8 = 90;
+    pub const SEAGRASS: u8 = 91;
 }
 
 use b::*;
@@ -144,8 +145,14 @@ pub const UPPER_HALF: [bool; 256] = flags(&[
 ]);
 /// Plants that are also water (`waterlogged` in `data/blocks.toml`), drawn as
 /// a water cell plus a cross plant or, for shellfish, a cluster.
-pub const WATERLOGGED: [bool; 256] =
-    flags(&[TEST_WATERLOGGED_PLANT, KELP_0, KELP_1, OYSTER, SCALLOP]);
+pub const WATERLOGGED: [bool; 256] = flags(&[
+    TEST_WATERLOGGED_PLANT,
+    KELP_0,
+    KELP_1,
+    OYSTER,
+    SCALLOP,
+    SEAGRASS,
+]);
 /// Blocks whose tiles vary from block to block.
 pub const VARIES: [bool; 256] = flags(&[GRASS, SAND, GRAVEL, STONE, SNOW_LAYER]);
 
