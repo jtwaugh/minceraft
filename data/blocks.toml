@@ -876,3 +876,22 @@ collision = "full"
 opacity = 255
 opaque_cube = true
 color = "#a9814a"
+
+# Shore and rock plants (swedish-summer-flora D.4).
+[[block]]
+id = 91
+name = "strandtrift"
+fire = [60, 100]
+collision = "none"
+opacity = 0
+opaque_cube = false
+color = "#d98aa6"
+
+[[block]]
+id = 92
+name = "fetknopp"
+fire = [60, 100]
+collision = "none"
+opacity = 0
+opaque_cube = false
+color = "#c9c24a"

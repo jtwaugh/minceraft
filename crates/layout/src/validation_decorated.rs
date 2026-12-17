@@ -47,6 +47,8 @@ fn is_decoration(b: u8) -> bool {
             Block::Johannesort,
             Block::Smorblomma,
             Block::Midsommarblomster,
+            Block::Strandtrift,
+            Block::Fetknopp,
         ]
         .iter()
         .any(|&d| d as u8 == b)

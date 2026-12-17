@@ -429,6 +429,8 @@ mod tests {
             Block::Johannesort,
             Block::Smorblomma,
             Block::Midsommarblomster,
+            Block::Strandtrift,
+            Block::Fetknopp,
         ] {
             let mut w = MemoryWorld::new();
             w.set(3, 0, 0, b);

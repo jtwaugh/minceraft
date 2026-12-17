@@ -1916,3 +1916,155 @@ fn buttercup_and_cranesbill_are_independent_of_region() {
         }
     }
 }
+
+/// One hand-built column of [`rock_placed`]: ground height, the top block, how
+/// many dirt blocks lie under a grass top, leaves over it, water instead.
+#[derive(Clone, Copy)]
+struct RCol {
+    ground: i32,
+    top: Block,
+    soil: i32,
+    leaves: bool,
+    water: bool,
+}
+
+/// Hand-built stone over `col(x, z)`.
+/// Whether column (tx, 20) got the plant of `table` on its ground block.
+fn rock_placed(biome: Biome, table: &[Flora], tx: i32, col: impl Fn(i32, i32) -> RCol) -> bool {
+    let n = 80;
+    let mut blocks = vec![0u8; n * 41 * HEIGHT];
+    let biomes = vec![biome as u8; n * 41];
+    let mut world = World::for_test(&mut blocks, n as i32, 41).with_biome(&biomes);
+    for z in 0..41 {
+        for x in 0..n as i32 {
+            let c = col(x, z);
+            let top = c.ground;
+            for y in 0..=top {
+                let b = match y {
+                    _ if y == top && c.water => Block::Water,
+                    _ if y == top => c.top,
+                    _ if c.top == Block::Grass && y > top - c.soil => Block::Dirt,
+                    _ => Block::Stone,
+                };
+                world.set(x, y, z, b as u8);
+            }
+            if c.leaves {
+                world.set(x, c.ground + 6, z, Block::OakLeaves as u8);
+            }
+        }
+    }
+    let block = table[0].block as u8;
+    place(&mut world, 12345, (0, 0, n as i32, 41), table);
+    world.get(tx, col(tx, 20).ground + 1, 20) == block
+}
+
+const SHORE: RCol = RCol {
+    ground: 65,
+    top: Block::Stone,
+    soil: 0,
+    leaves: false,
+    water: false,
+};
+
+#[test]
+fn strandtrift_grows_on_low_exposed_stone_and_not_in_a_cove_inland_or_on_a_cliff() {
+    let t = meadow("strandtrift", Biome::Plains);
+    let sea = |x: i32, _z: i32| RCol {
+        water: x >= 40,
+        ground: if x >= 40 { 63 } else { 65 },
+        ..SHORE
+    };
+    assert!(rock_placed(Biome::Plains, &t, 39, sea), "exposed shore");
+    let cove = |x, _z| RCol {
+        water: x >= 40 && x != 42,
+        ground: if x == 42 {
+            66
+        } else if x >= 40 {
+            63
+        } else {
+            65
+        },
+        ..SHORE
+    };
+    assert!(!rock_placed(Biome::Plains, &t, 39, cove), "cove");
+    let inland = |_, _| SHORE;
+    assert!(!rock_placed(Biome::Plains, &t, 39, inland), "inland");
+    let cliff = |x, z| RCol {
+        ground: if x < 40 { 72 } else { 65 },
+        ..sea(x, z)
+    };
+    assert!(!rock_placed(Biome::Plains, &t, 39, cliff), "high");
+    let lawn = |x, z| RCol {
+        top: Block::Grass,
+        soil: 3,
+        ..sea(x, z)
+    };
+    assert!(!rock_placed(Biome::Plains, &t, 39, lawn), "not stone");
+}
+
+#[test]
+fn fetknopp_grows_on_thin_dry_sunny_ground_and_not_on_deep_wet_or_shaded() {
+    let t = meadow("fetknopp", Biome::Plains);
+    let flat = |_, _| RCol {
+        ground: 70,
+        ..SHORE
+    };
+    assert!(rock_placed(Biome::Plains, &t, 20, flat), "bare stone");
+    let thin = |x, z| RCol {
+        top: Block::Grass,
+        soil: 1,
+        ..flat(x, z)
+    };
+    assert!(rock_placed(Biome::Plains, &t, 20, thin), "thin grass");
+    let deep = |x, z| RCol {
+        soil: 4,
+        ..thin(x, z)
+    };
+    assert!(!rock_placed(Biome::Plains, &t, 20, deep), "deep soil");
+    let wet = |x, z| RCol {
+        water: (21..=22).contains(&x) && z == 20,
+        ..flat(x, z)
+    };
+    assert!(!rock_placed(Biome::Plains, &t, 20, wet), "wet");
+    let shaded = |x, z| RCol {
+        leaves: x >= 21,
+        ..flat(x, z)
+    };
+    assert!(!rock_placed(Biome::Plains, &t, 20, shaded), "shaded");
+}
+
+#[test]
+fn shore_and_rock_plants_have_the_designed_shape_and_niche() {
+    let find = |n| FLORA.iter().find(|f| f.name == n).unwrap();
+    let (s, f) = (find("strandtrift"), find("fetknopp"));
+    assert_eq!(s.shape, FloraShape::Cross);
+    assert_eq!(f.shape, FloraShape::GroundCover);
+    assert_eq!(s.ground, &[Block::Stone]);
+    assert_eq!(f.ground, &[Block::Stone, Block::Grass]);
+    assert_eq!(s.biomes.len(), 11, "any biome");
+    let layers = |f: &Flora| f.niche.iter().map(|n| n.0).collect::<Vec<_>>();
+    assert!(layers(s).contains(&NicheLayer::HeightAboveSea));
+    assert!(layers(s).contains(&NicheLayer::Exposure));
+    assert!(layers(f).contains(&NicheLayer::SoilDepth));
+}
+
+#[test]
+fn strandtrift_and_fetknopp_are_independent_of_region() {
+    let seed = 42;
+    let big = gen(seed, -400, -400, 800, 800, &FLORA);
+    let (s, f) = (
+        count(&big, Block::Strandtrift),
+        count(&big, Block::Fetknopp),
+    );
+    assert!(s > 0 && f > 0, "{s} {f}");
+    for (ox, oz, w, d) in [(-37, 11, 141, 129), (60, -50, 133, 133)] {
+        let small = gen(seed, ox, oz, w, d, &FLORA);
+        for z in oz..oz + d as i32 {
+            for x in ox..ox + w as i32 {
+                for y in 0..HEIGHT {
+                    assert_eq!(at(&big, x, y, z), at(&small, x, y, z), "{x},{y},{z}");
+                }
+            }
+        }
+    }
+}
