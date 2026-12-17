@@ -364,12 +364,13 @@ fn is_water_is_water_and_waterlogged_blocks_only() {
     }
 }
 
-const LOGGED: [Block; 5] = [
+const LOGGED: [Block; 6] = [
     Block::TestWaterloggedPlant,
     Block::Kelp0,
     Block::Kelp1,
     Block::Oyster,
     Block::Scallop,
+    Block::Seagrass,
 ];
 
 #[test]
@@ -649,5 +650,5 @@ fn existing_block_ids_are_unchanged() {
     assert_eq!(names.len(), 92);
     names.sort();
     names.dedup();
-    assert_eq!(names.len(), 91);
+    assert_eq!(names.len(), 92);
 }
