@@ -62,10 +62,10 @@ fn rejects(text: &str, needle: &str) {
 }
 
 #[test]
-fn shipped_file_has_kelp_oyster_and_scallop() {
+fn shipped_file_has_kelp_oyster_scallop_and_seagrass() {
     let f = SeaFlora::shipped();
     let names: Vec<&str> = f.entries.iter().map(|e| e.name.as_str()).collect();
-    assert_eq!(names, ["kelp", "oyster", "scallop"]);
+    assert_eq!(names, ["kelp", "oyster", "scallop", "seagrass"]);
     let h = Habitats::shipped();
     let kelp = f.get("kelp").unwrap();
     assert_eq!(

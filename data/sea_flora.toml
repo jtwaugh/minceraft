@@ -40,3 +40,16 @@ depth_max = 12
 cluster_scale = 12.0
 salt = 3
 chance = 0.08
+
+# Listed after scallop, so scallops keep priority on shared sand columns.
+[[sea_flora]]
+name = "seagrass"
+shape = "cross"
+blocks = ["seagrass"]
+habitats = ["warm_shallows", "temperate_open"]
+bottom = ["sand"]
+depth_min = 1
+depth_max = 6
+cluster_scale = 10.0
+salt = 4
+chance = 0.45

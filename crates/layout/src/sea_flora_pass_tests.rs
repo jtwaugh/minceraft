@@ -87,7 +87,8 @@ fn every_shellfish_sits_where_its_entry_allows() {
             *kinds.entry(e.name.clone()).or_insert(0) += 1;
         }
     }
-    assert!(kinds.len() == 2, "both shellfish appear: {kinds:?}");
+    assert!(kinds.len() == 3, "all three appear: {kinds:?}");
+    assert!(kinds["seagrass"] > 20, "meadows: {kinds:?}");
 }
 
 #[test]
