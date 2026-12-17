@@ -49,7 +49,7 @@ export const B = {
   test_waterlogged_plant: 68,
   thatch: 69, barrel: 70, plank_step: 71, drying_rack: 72, net: 73,
   counter: 74, plate_rack: 75, floe_ice: 76,
-  kelp_0: 77, kelp_1: 78, oyster: 79, scallop: 80, dock_planks: 81, dock_post: 82, chest: 83, lingon: 84, blabar: 85, smultron: 86, johannesort: 87,  smorblomma: 88, midsommarblomster: 89, serving_hatch: 90,
+  kelp_0: 77, kelp_1: 78, oyster: 79, scallop: 80, dock_planks: 81, dock_post: 82, chest: 83, lingon: 84, blabar: 85, smultron: 86, johannesort: 87,  smorblomma: 88, midsommarblomster: 89, serving_hatch: 90, seagrass: 91,
 };
 
 const flags = (ids) => { const a = new Uint8Array(256); for (const b of ids) a[b] = 1; return a; };
@@ -79,7 +79,7 @@ export const CROSS = flags([B.tall_grass, B.fern, B.dead_bush, B.dandelion, B.ro
 const UPPER_HALF = flags([B.tall_grass_double_upper, B.dry_grass_tall_upper, B.fern_double_upper, B.cattail_upper, B.dune_grass_upper]);
 // Plants that are also water (`waterlogged` in data/blocks.toml), drawn as a
 // water cell plus a cross plant or, for shellfish, a cluster.
-export const WATERLOGGED = flags([B.test_waterlogged_plant, B.kelp_0, B.kelp_1, B.oyster, B.scallop]);
+export const WATERLOGGED = flags([B.test_waterlogged_plant, B.kelp_0, B.kelp_1, B.oyster, B.scallop, B.seagrass]);
 // Water or a waterlogged block: water faces between them are hidden.
 const isWater = (b) => b === B.water || WATERLOGGED[b] === 1;
 // Ice or floe ice: both draw as ice and hide each other's faces.

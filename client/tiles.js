@@ -21,7 +21,7 @@ export const NAMES = [...SHARED, 'farmland_dry', 'farmland_wet', 'wheat_0', 'whe
   'planter_side', 'planter_top', 'planter_bottom', 'planter_farmland_top',
   'counter_top', 'counter_side', 'plate_rack', 'chest_top', 'chest_side', 'chest_front', 'serving_hatch_top', 'serving_hatch_side',
   // no art yet (sea-flora-and-shellfish open question 7): flat grey until drawn
-  'kelp_0', 'kelp_1', 'oyster', 'scallop'];
+  'kelp_0', 'kelp_1', 'oyster', 'scallop', 'seagrass'];
 const L = Object.fromEntries(NAMES.map((n, i) => [n, i]));
 /** Layers [ANIM_FIRST, ANIM_END) are the water runs; the shader offsets them by the frame. */
 export const ANIM_FIRST = L.water_0, ANIM_END = L.water_flow_3 + 1;

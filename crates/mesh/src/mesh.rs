@@ -660,6 +660,26 @@ mod tests {
     }
 
     #[test]
+    fn seagrass_draws_as_water_plus_a_plant() {
+        use crate::tables::b::SEAGRASS;
+        // stone to 40, water 41..=44, seagrass at 41 in a 3x3 pool
+        let pool = |grass: bool| {
+            world(3, 0, move |x, z, y| match y {
+                0..=40 => STONE,
+                41 if grass && x == 1 && z == 1 => SEAGRASS,
+                41..=44 => WATER,
+                _ => 0,
+            })
+        };
+        let (m, w) = (
+            plain(&pool(true), 3, 0, [0, 0]),
+            plain(&pool(false), 3, 0, [0, 0]),
+        );
+        assert_eq!(m.water.bytes(), w.water.bytes());
+        assert_eq!((m.cutout.faces(), w.cutout.faces()), (4, 0));
+    }
+
+    #[test]
     fn shellfish_draw_as_water_plus_a_cluster() {
         use crate::tables::b::{OYSTER, SCALLOP};
         for b in [OYSTER, SCALLOP] {

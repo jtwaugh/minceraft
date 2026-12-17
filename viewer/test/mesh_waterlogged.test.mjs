@@ -81,6 +81,25 @@ test('kelp meshes as plain water plus the plants, in both meshers', () => {
   for (const k of ['opaque', 'cutout', 'water', 'ice']) assert.deepEqual(quads(rs[k]), quads(m[k]), k);
 });
 
+test('seagrass meshes as plain water plus a plant, in both meshers', () => {
+  // 3x3 pool: stone to 40, water 41..=44, seagrass at 41 in the middle
+  const pool = (grass) => {
+    const b = new Uint8Array(9 * H);
+    for (let c = 0; c < 9; c++) for (let y = 0; y <= 44; y++) {
+      b[c * H + y] = y <= 40 ? B.stone : grass && c === 4 && y === 41 ? B.seagrass : B.water;
+    }
+    return b;
+  };
+  const opts = { greedy: false };
+  const m = meshBlocks(ctx, pool(true), white(3), 3, 0, opts);
+  const w = meshBlocks(ctx, pool(false), white(3), 3, 0, opts);
+  assert.deepEqual(quads(m.water), quads(w.water));
+  assert.equal(m.cutout.faces, 4);
+  assert.equal(w.cutout.faces, 0);
+  const rs = meshBlocksWasm(wasm, ctx, pool(true), white(3), 3, 0, opts);
+  for (const k of ['opaque', 'cutout', 'water', 'ice']) assert.deepEqual(quads(rs[k]), quads(m[k]), k);
+});
+
 for (const shell of ['oyster', 'scallop']) {
   test(`${shell} meshes as plain water plus a cluster, in both meshers`, () => {
     // 3x3 pool: stone to 40, water 41..=44, the shellfish on the floor at 41
