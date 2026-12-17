@@ -242,20 +242,28 @@ fn coast_acceptance_100_seeds() {
 }
 
 #[test]
-fn coast_blocks_do_not_depend_on_region_order() {
+fn coast_blocks_do_not_depend_on_region_origin_or_size() {
     let seed = 11;
     let route = build_route(seed, K);
     let (layout, _) = build_route_layout(&WorldConfig { seed }, &route);
     let corridor = Corridor::new(&route, 0).regions();
-    let gen = |c: RegionCoord| layout.generate_layout_region_at(c, false).region.blocks;
-    let row: Vec<_> = corridor.iter().map(|&c| gen(c)).collect();
-    let mut order: Vec<usize> = (0..corridor.len()).collect();
-    let mut s = 0x9e3779b97f4a7c15u64;
-    for i in (1..order.len()).rev() {
-        s = terrain::noise::mix64(s);
-        order.swap(i, (s % (i as u64 + 1)) as usize);
-    }
-    for i in order {
-        assert!(gen(corridor[i]) == row[i], "region {:?}", corridor[i]);
+    let (pad_x, pad_z) = (5, 3);
+    for c in corridor {
+        let own = layout.generate_layout_region_at(c, false).region;
+        let (x0, z0) = c.origin();
+        let (w, d) = (own.width + 9, own.depth + 7);
+        let big = layout
+            .generate_layout_region(x0 - pad_x, z0 - pad_z, w, d, false)
+            .region;
+        for z in 0..own.depth {
+            for x in 0..own.width {
+                let a = own.index(x, 0, z);
+                let b = big.index(x + pad_x as u32, 0, z + pad_z as u32);
+                assert!(
+                    own.blocks[a..a + HEIGHT] == big.blocks[b..b + HEIGHT],
+                    "region {c:?} column ({x}, {z})"
+                );
+            }
+        }
     }
 }
