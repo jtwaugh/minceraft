@@ -434,6 +434,8 @@ mod route_climate_stats_tests;
 #[cfg(test)]
 mod route_climate_tests;
 #[cfg(test)]
+mod route_coast_tests;
+#[cfg(test)]
 mod route_layout_tests;
 #[cfg(test)]
 mod route_retry_tests;
