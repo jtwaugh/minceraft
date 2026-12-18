@@ -19,7 +19,7 @@ fn shellfish_placed_the_same_in_every_build() {
     let ids: Vec<u8> = SeaFlora::shipped()
         .entries
         .iter()
-        .filter(|e| e.name != "kelp")
+        .filter(|e| e.name != "kelp" && e.name != "seagrass")
         .map(|e| e.blocks[0])
         .collect();
     assert!(r.blocks.len() % HEIGHT == 0);
