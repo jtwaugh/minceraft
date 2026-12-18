@@ -63,7 +63,9 @@ fn check_stamp(rotation: u8) {
             assert_eq!(mask(&out), want);
             assert_eq!(out.raft_cells.len(), want.len());
             // Only template cells differ from the unstamped world.
-            let base = Layout::new(seed).generate_region(-16, -16, 32, 32, decorate);
+            let base = Layout::new(seed)
+                .generate_layout_region(-16, -16, 32, 32, decorate)
+                .region;
             let tpl: BTreeSet<(i32, i32, i32)> = cells.iter().map(|c| (c.0, c.1, c.2)).collect();
             for z in -16..16 {
                 for x in -16..16 {
